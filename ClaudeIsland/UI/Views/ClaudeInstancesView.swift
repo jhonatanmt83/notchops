@@ -12,9 +12,13 @@ struct ClaudeInstancesView: View {
     @ObservedObject var sessionMonitor: ClaudeSessionMonitor
     @ObservedObject var viewModel: NotchViewModel
     @ObservedObject private var noticeCenter = NoticeCenter.shared
+    @ObservedObject private var layout = NotchLayout.shared
+
+    /// Notices live in the Alerts tab, and stay here while that tab is hidden
+    private var notices: [Notice] { layout.showsAlertsTab ? [] : noticeCenter.notices }
 
     var body: some View {
-        if sessionMonitor.instances.isEmpty && noticeCenter.notices.isEmpty {
+        if sessionMonitor.instances.isEmpty && notices.isEmpty {
             emptyState
         } else {
             instancesList
@@ -69,7 +73,7 @@ struct ClaudeInstancesView: View {
     private var instancesList: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 2) {
-                ForEach(noticeCenter.notices) { notice in
+                ForEach(notices) { notice in
                     NoticeRow(notice: notice) { noticeCenter.dismiss(notice) }
                 }
                 ForEach(sortedInstances) { session in

@@ -24,13 +24,15 @@ enum NotchOpenReason {
 }
 
 enum NotchContentType: Equatable {
-    case instances
+    case tab(String)
     case menu
+    case customize
     case chat(SessionState)
 
     var id: String {
         switch self {
-        case .instances: return "instances"
+        case .tab(let id): return "tab-\(id)"
+        case .customize: return "customize"
         case .menu: return "menu"
         case .chat(let session): return "chat-\(session.sessionId)"
         }
@@ -43,7 +45,7 @@ class NotchViewModel: ObservableObject {
 
     @Published var status: NotchStatus = .closed
     @Published var openReason: NotchOpenReason = .unknown
-    @Published var contentType: NotchContentType = .instances
+    @Published var contentType: NotchContentType
     @Published var isHovering: Bool = false
 
     // MARK: - Dependencies
@@ -51,6 +53,7 @@ class NotchViewModel: ObservableObject {
     private let screenSelector = ScreenSelector.shared
     private let soundSelector = SoundSelector.shared
     private let claudeDirSelector = ClaudeDirSelector.shared
+    let layout: NotchLayout
 
     // MARK: - Geometry
 
@@ -77,17 +80,35 @@ class NotchViewModel: ObservableObject {
             // Picker expansion deltas added on top when expanded.
             return CGSize(
                 width: min(screenRect.width * 0.4, 480),
-                height: 540
+                height: 580
                     + screenSelector.expandedPickerHeight
                     + soundSelector.expandedPickerHeight
                     + claudeDirSelector.expandedPickerHeight
             )
-        case .instances:
+        case .customize:
+            return CGSize(width: min(screenRect.width * 0.4, 480), height: 520)
+        case .tab(let id):
+            // Every tab has the same height, so the tab bar stays under the pointer
+            let widgets = (layout.tab(id)?.widgets ?? []).map(\.width).reduce(0, +)
             return CGSize(
-                width: min(screenRect.width * 0.4, 480),
-                height: 320
+                width: min(max(min(screenRect.width * 0.4, 480), widgets + 40), screenRect.width * 0.9),
+                height: 260
             )
         }
+    }
+
+    /// Height taken by the tab bar below the panel
+    var tabBarSpace: CGFloat { selectedTab == nil ? 0 : 46 }
+
+    var selectedTab: String? {
+        if case .tab(let id) = contentType { return id }
+        return nil
+    }
+
+    /// Area where the pointer counts as inside. The geometry trims 30 points
+    /// from the panel height, which would leave out part of the tab bar.
+    private var pointerSize: CGSize {
+        CGSize(width: openedSize.width, height: openedSize.height + (selectedTab == nil ? 0 : tabBarSpace + 30))
     }
 
     // MARK: - Animation
@@ -104,7 +125,13 @@ class NotchViewModel: ObservableObject {
 
     // MARK: - Initialization
 
-    init(deviceNotchRect: CGRect, screenRect: CGRect, windowHeight: CGFloat, hasPhysicalNotch: Bool) {
+    init(
+        deviceNotchRect: CGRect, screenRect: CGRect, windowHeight: CGFloat, hasPhysicalNotch: Bool,
+        layout: NotchLayout? = nil
+    ) {
+        let layout = layout ?? .shared
+        self.layout = layout
+        self.contentType = .tab(layout.resolve(nil))
         self.geometry = NotchGeometry(
             deviceNotchRect: deviceNotchRect,
             screenRect: screenRect,
@@ -116,6 +143,10 @@ class NotchViewModel: ObservableObject {
     }
 
     private func observeSelectors() {
+        layout.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
         screenSelector.$isPickerExpanded
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
@@ -158,7 +189,7 @@ class NotchViewModel: ObservableObject {
 
     private func handleMouseMove(_ location: CGPoint) {
         let inNotch = geometry.isPointInNotch(location)
-        let inOpened = status == .opened && geometry.isPointInOpenedPanel(location, size: openedSize)
+        let inOpened = status == .opened && geometry.isPointInOpenedPanel(location, size: pointerSize)
 
         let newHovering = inNotch || inOpened
 
@@ -187,7 +218,7 @@ class NotchViewModel: ObservableObject {
 
         switch status {
         case .opened:
-            if geometry.isPointOutsidePanel(location, size: openedSize) {
+            if geometry.isPointOutsidePanel(location, size: pointerSize) {
                 notchClose()
                 // Re-post the click so it reaches the window/app behind us
                 repostClickAt(location)
@@ -241,9 +272,10 @@ class NotchViewModel: ObservableObject {
         openReason = reason
         status = .opened
 
-        // Don't restore chat on notification - show instances list instead
+        // Don't restore chat on notification - show the agents instead
         if reason == .notification {
             currentChatSession = nil
+            contentType = .tab(NotchTab.agentsId)
             return
         }
 
@@ -263,7 +295,19 @@ class NotchViewModel: ObservableObject {
             currentChatSession = session
         }
         status = .closed
-        contentType = .instances
+        contentType = .tab(layout.resolve(lastTab))
+    }
+
+    /// Tab chosen by the user, shown again on the next opening
+    private var lastTab: String?
+
+    func select(tab id: String) {
+        lastTab = id
+        contentType = .tab(id)
+    }
+
+    func showCustomize() {
+        contentType = .customize
     }
 
     func notchPop() {
@@ -277,7 +321,7 @@ class NotchViewModel: ObservableObject {
     }
 
     func toggleMenu() {
-        contentType = contentType == .menu ? .instances : .menu
+        contentType = contentType == .menu ? .tab(layout.resolve(lastTab)) : .menu
     }
 
     func showChat(for session: SessionState) {
@@ -291,7 +335,7 @@ class NotchViewModel: ObservableObject {
     /// Go back to instances list and clear saved chat state
     func exitChat() {
         currentChatSession = nil
-        contentType = .instances
+        contentType = .tab(NotchTab.agentsId)
     }
 
     /// Perform boot animation: expand briefly then collapse

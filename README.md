@@ -20,6 +20,12 @@ No analytics and no automatic updates.
 - Claude Code
 - Python 3
 
+## Tabs and widgets
+
+The opened notch has a tab bar. Home, Agents and Alerts come first, and **Menu > Customize tabs** lets you add your own, choose their name, icon and widgets, change their order, or hide them. Agents always stays visible, because approvals and questions are answered there.
+
+Widgets: AWS session, CPU and battery, focus timer, and to-dos. Tabs, to-dos and timer settings are stored only on this Mac.
+
 ## Notices
 
 Any local script can show an alert in the notch by writing a JSON file to `~/.notchops/notices/`:

@@ -81,13 +81,15 @@ struct AwsLabel: View {
     var body: some View {
         Text(session.label(now: now))
             .font(.system(size: 11, weight: .medium).monospacedDigit())
-            .foregroundColor(color)
+            .foregroundColor(session.color(now: now))
             .help("Ends at \(session.expiresAt.formatted(date: .abbreviated, time: .shortened))")
     }
+}
 
-    private var color: Color {
-        let left = session.expiresAt.timeIntervalSince(now)
+extension AwsSession {
+    func color(now: Date) -> Color {
+        let left = expiresAt.timeIntervalSince(now)
         if left <= 0 { return .white.opacity(0.35) }
-        return left <= AwsSession.warningTime ? TerminalColors.amber : .white.opacity(0.6)
+        return left <= Self.warningTime ? TerminalColors.amber : .white.opacity(0.7)
     }
 }

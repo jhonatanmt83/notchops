@@ -20,7 +20,9 @@ struct Notice: Identifiable, Hashable {
         }
     }
 
-    static let awsId = "notchops:aws"
+    /// Marks notices from NotchOps itself; script notices are named after a .json file
+    static let ownPrefix = "notchops:"
+    static let awsId = ownPrefix + "aws"
 
     /// File name for script notices
     let id: String

@@ -55,6 +55,18 @@ struct NotchView: View {
         }
     }
 
+    private var tabBadges: [String: Color] {
+        var badges: [String: Color] = [:]
+        if hasPendingPermission { badges[NotchTab.agentsId] = TerminalColors.prompt }
+        if let notice = noticeCenter.notices.first { badges[NotchTab.alertsId] = notice.level.color }
+        return badges
+    }
+
+    /// The header label would repeat the widget
+    private var showsAwsWidget: Bool {
+        viewModel.selectedTab.flatMap { viewModel.layout.tab($0) }?.widgets.contains(.aws) ?? false
+    }
+
     private var hasNotices: Bool { !noticeCenter.notices.isEmpty }
 
     /// Width of the icons next to the crab while closed
@@ -184,6 +196,14 @@ struct NotchView: View {
                             viewModel.notchOpen(reason: .click)
                         }
                     }
+
+                if viewModel.status == .opened, let selected = viewModel.selectedTab {
+                    TabBar(tabs: viewModel.layout.visibleTabs, selected: selected, badges: tabBadges) { id in
+                        withAnimation(openAnimation) { viewModel.select(tab: id) }
+                    }
+                    .padding(.top, 8)
+                    .transition(.opacity)
+                }
             }
         }
         .opacity(isVisible ? 1 : 0)
@@ -333,7 +353,7 @@ struct NotchView: View {
                     .padding(.leading, 8)
             }
 
-            if let session = noticeCenter.aws {
+            if let session = noticeCenter.aws, !showsAwsWidget {
                 AwsLabel(session: session, now: noticeCenter.now)
                     .padding(.leading, showClosedActivity ? 12 : 0)
             }
@@ -364,11 +384,18 @@ struct NotchView: View {
     private var contentView: some View {
         Group {
             switch viewModel.contentType {
-            case .instances:
+            case .tab(NotchTab.agentsId):
                 ClaudeInstancesView(
                     sessionMonitor: sessionMonitor,
                     viewModel: viewModel
                 )
+            case .tab(NotchTab.alertsId):
+                AlertsView(center: noticeCenter)
+            case .tab(let id):
+                BoardView(widgets: viewModel.layout.tab(id)?.widgets ?? []) { viewModel.showCustomize() }
+                    .id(id)
+            case .customize:
+                CustomizeView(layout: viewModel.layout) { viewModel.toggleMenu() }
             case .menu:
                 NotchMenuView(viewModel: viewModel)
             case .chat(let session):
@@ -420,6 +447,10 @@ struct NotchView: View {
         switch newStatus {
         case .opened, .popping:
             isVisible = true
+            // A waiting request comes before the last tab used
+            if newStatus == .opened, hasPendingPermission, viewModel.selectedTab != nil {
+                viewModel.contentType = .tab(NotchTab.agentsId)
+            }
             // Clear waiting-for-input timestamps only when manually opened (user acknowledged)
             if viewModel.openReason == .click || viewModel.openReason == .hover {
                 waitingForInputTimestamps.removeAll()

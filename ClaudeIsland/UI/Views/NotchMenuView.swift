@@ -36,6 +36,10 @@ struct NotchMenuView: View {
                     .background(Color.white.opacity(0.08))
                     .padding(.vertical, 4)
 
+                MenuRow(icon: "square.grid.2x2", label: "Customize tabs") {
+                    viewModel.showCustomize()
+                }
+
                 // Appearance settings
                 ScreenPickerRow(screenSelector: screenSelector)
                 SoundPickerRow(soundSelector: soundSelector)

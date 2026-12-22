@@ -44,11 +44,13 @@ struct AwsSession: Equatable {
         return (roles + tokens).max().map(AwsSession.init)
     }
 
-    func label(now: Date) -> String {
+    func remainingText(now: Date) -> String {
         let minutes = Int((expiresAt.timeIntervalSince(now) / 60).rounded(.up))
-        if minutes <= 0 { return "AWS expired" }
-        return minutes < 60 ? "AWS \(minutes)m" : "AWS \(minutes / 60)h \(minutes % 60)m"
+        if minutes <= 0 { return "Expired" }
+        return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
     }
+
+    func label(now: Date) -> String { "AWS " + remainingText(now: now).lowercased() }
 
     /// The text holds no countdown, so it stays the same notice while time passes.
     func notice(now: Date) -> Notice? {

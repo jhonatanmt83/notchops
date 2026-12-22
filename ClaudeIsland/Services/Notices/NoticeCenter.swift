@@ -22,6 +22,7 @@ final class NoticeCenter: ObservableObject {
     private let folder: URL
     private let awsFolder: URL
     private var dismissedAws: Notice?
+    private var own: [String: Notice] = [:]
     private var timer: Timer?
 
     init(folder: URL? = nil, awsFolder: URL? = nil) {
@@ -44,6 +45,7 @@ final class NoticeCenter: ObservableObject {
     func refresh(now: Date = Date()) {
         let session = AwsSession.read(directory: awsFolder)
         var found = readFolder().filter { $0.expiresAt.map { $0 > now } ?? true }
+        found += own.values
         if let notice = session?.notice(now: now), notice != dismissedAws {
             found.append(notice)
         }
@@ -55,10 +57,21 @@ final class NoticeCenter: ObservableObject {
         if session != nil, Int(now.timeIntervalSince1970 / 60) != Int(self.now.timeIntervalSince1970 / 60) { self.now = now }
     }
 
+    /// Show a notice from NotchOps itself, replacing the one with the same id
+    func post(_ notice: Notice) {
+        own[notice.id] = notice
+        refresh()
+    }
+
+    func clear(_ id: String) {
+        guard own.removeValue(forKey: id) != nil else { return }
+        notices.removeAll { $0.id == id }
+    }
+
     func dismiss(_ notice: Notice) {
         if notice.id == Notice.awsId {
             dismissedAws = notice
-        } else {
+        } else if own.removeValue(forKey: notice.id) == nil {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(notice.id))
         }
         notices.removeAll { $0.id == notice.id }
