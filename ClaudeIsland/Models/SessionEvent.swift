@@ -136,6 +136,19 @@ extension HookEvent {
         event == "UserPromptSubmit" || (event == "PreToolUse" && agentId == nil)
     }
 
+    /// Whether this event may take down a request that is still waiting.
+    /// Another agent's activity or an idle reminder says nothing about it.
+    nonisolated func resolves(_ request: PermissionContext) -> Bool {
+        switch event {
+        case "UserPromptSubmit", "Stop", "StopFailure", "SessionStart", "PermissionRequest":
+            return true
+        case "Notification":
+            return false
+        default:
+            return agentId == request.agentId || (toolUseId != nil && toolUseId == request.toolUseId)
+        }
+    }
+
     /// Determine the target session phase based on this hook event
     nonisolated func determinePhase() -> SessionPhase {
         // PreCompact takes priority
@@ -150,7 +163,8 @@ extension HookEvent {
                 toolName: tool,
                 toolInput: toolInput,
                 receivedAt: Date(),
-                alwaysLabel: alwaysLabel
+                alwaysLabel: alwaysLabel,
+                agentId: agentId
             ))
         }
 

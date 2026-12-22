@@ -72,4 +72,50 @@ private func event(
         await store.process(.permissionApproved(sessionId: id, toolUseId: "t2"))
         #expect(await store.session(for: id)?.pendingToolInput == "ls")
     }
+
+    /// A file sync suspends while it parses; hooks applied meanwhile must survive.
+    @Test func fileSyncDoesNotOverwriteNewerHookState() async {
+        var lost = 0
+        for round in 0..<100 {
+            let session = "\(id)-\(round)"
+            await send(event("PreToolUse", "running_tool", session: session, tool: "Bash", toolUseId: "t"))
+            let sync = Task {
+                await store.process(.fileUpdated(FileUpdatePayload(
+                    sessionId: session, cwd: "/tmp", messages: [], isIncremental: true,
+                    completedToolIds: [], toolResults: [:], structuredResults: [:]
+                )))
+            }
+            await Task.yield()
+            await send(event("Stop", "waiting_for_input", session: session))
+            await sync.value
+            if await store.session(for: session)?.phase != .waitingForInput { lost += 1 }
+        }
+        #expect(lost == 0)
+    }
+
+    @Test func compactionWithoutPostCompactReturnsToWork() async {
+        await send(event("PreCompact", "compacting", session: id), event("SessionStart", "compacted", session: id))
+        #expect(await phase == .processing)
+    }
+
+    @Test func compactedDoesNotReopenAFinishedTurn() async {
+        await send(event("UserPromptSubmit", "processing", session: id), event("Stop", "waiting_for_input", session: id))
+        await send(event("SessionStart", "compacted", session: id))
+        #expect(await phase == .waitingForInput)
+    }
+
+    @Test func otherAgentsDoNotHideAWaitingRequest() async {
+        await send(
+            event("UserPromptSubmit", "processing", session: id), event("Stop", "waiting_for_input", session: id),
+            event("PermissionRequest", "waiting_for_approval", session: id, agent: "a1", tool: "Bash", toolUseId: "t1")
+        )
+        await send(event("PreToolUse", "running_tool", session: id, agent: "a2"))
+        await store.process(.hookReceived(HookEvent(
+            sessionId: id, cwd: "/tmp", event: "Notification", status: "waiting_for_input", pid: nil, tty: nil,
+            tool: nil, toolInput: nil, toolUseId: nil, notificationType: "idle_prompt", message: nil
+        )))
+        #expect(await phase?.isWaitingForApproval == true)
+        await send(event("PostToolUse", "processing", session: id, agent: "a1", toolUseId: "t1"))
+        #expect(await phase == .processing)
+    }
 }

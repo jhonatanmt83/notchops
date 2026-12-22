@@ -16,6 +16,8 @@ struct PermissionContext: Sendable {
     let receivedAt: Date
     /// What "Always" would allow; nil hides the button
     var alwaysLabel: String? = nil
+    /// Subagent that asked; nil for the main conversation
+    var agentId: String? = nil
 
     /// Format tool input for display
     var formattedInput: String? {

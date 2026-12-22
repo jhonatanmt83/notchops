@@ -359,6 +359,15 @@ class HookSocketServer {
         return toolUseId
     }
 
+    private func forgetToolUseId(_ id: String) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        for (key, ids) in toolUseIdCache where ids.contains(id) {
+            let remaining = ids.filter { $0 != id }
+            toolUseIdCache[key] = remaining.isEmpty ? nil : remaining
+        }
+    }
+
     /// Clean up cache entries for a session (on session end)
     private func cleanupCache(sessionId: String) {
         cacheLock.lock()
@@ -435,6 +444,11 @@ class HookSocketServer {
             cacheToolUseId(event: event)
         }
 
+        // A call that ran without asking must not lend its id to a later request.
+        if ["PostToolUse", "PostToolUseFailure", "PermissionDenied"].contains(event.event), let id = event.toolUseId {
+            forgetToolUseId(id)
+        }
+
         if event.event == "SessionEnd" {
             cleanupCache(sessionId: event.sessionId)
         }
@@ -446,10 +460,9 @@ class HookSocketServer {
             } else if let cachedToolUseId = popCachedToolUseId(event: event) {
                 toolUseId = cachedToolUseId
             } else {
-                logger.warning("Permission request missing tool_use_id for \(event.sessionId.prefix(8), privacy: .public) - no cache hit")
-                close(clientSocket)
-                eventHandler?(event)
-                return
+                // The id only links the request to its reply, so any unique one works.
+                logger.warning("Permission request missing tool_use_id for \(event.sessionId.prefix(8), privacy: .public) - using a local id")
+                toolUseId = "notchops-\(UUID().uuidString)"
             }
 
             logger.debug("Permission request - keeping socket open for \(event.sessionId.prefix(8), privacy: .public) tool:\(toolUseId.prefix(12), privacy: .public)")

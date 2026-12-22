@@ -152,7 +152,15 @@ actor SessionStore {
         let newPhase = event.determinePhase()
         let turnFinished = session.phase == .waitingForInput || session.phase == .idle
 
-        if newPhase == .processing, turnFinished, !isNewSession, !event.startsWork {
+        if event.status == "compacted" {
+            // Reported when a compaction restarts the session. PostCompact normally
+            // follows, but older Claude Code versions do not send it.
+            if session.phase == .compacting {
+                session.phase = .processing
+            }
+        } else if case .waitingForApproval(let request) = session.phase, !event.resolves(request) {
+            Self.logger.debug("Keeping the waiting request after \(event.event, privacy: .public)")
+        } else if newPhase == .processing, turnFinished, !isNewSession, !event.startsWork {
             Self.logger.debug("Ignoring late \(event.event, privacy: .public): the turn already finished")
         } else if session.phase.canTransition(to: newPhase) {
             session.phase = newPhase
@@ -556,13 +564,21 @@ actor SessionStore {
     // MARK: - File Update Processing
 
     private func processFileUpdate(_ payload: FileUpdatePayload) async {
-        guard var session = sessions[payload.sessionId] else { return }
+        guard let cwd = sessions[payload.sessionId]?.cwd else { return }
 
-        // Update conversationInfo from JSONL (summary, lastMessage, etc.)
+        // Everything that suspends happens before the session is copied. Hooks are
+        // applied while this waits, and writing back an older copy would undo them.
         let conversationInfo = await ConversationParser.shared.parse(
             sessionId: payload.sessionId,
-            cwd: session.cwd
+            cwd: cwd
         )
+        let subagentTools = await loadSubagentTools(
+            sessionId: payload.sessionId,
+            cwd: payload.cwd,
+            structuredResults: payload.structuredResults
+        )
+
+        guard var session = sessions[payload.sessionId] else { return }
         session.conversationInfo = conversationInfo
 
         // Handle /clear reconciliation - remove items that no longer exist in parser state
@@ -685,12 +701,7 @@ actor SessionStore {
 
         session.toolTracker.lastSyncTime = Date()
 
-        await populateSubagentToolsFromAgentFiles(
-            sessionId: payload.sessionId,
-            session: &session,
-            cwd: payload.cwd,
-            structuredResults: payload.structuredResults
-        )
+        populateSubagentTools(subagentTools, session: &session, structuredResults: payload.structuredResults)
 
         sessions[payload.sessionId] = session
 
@@ -703,13 +714,30 @@ actor SessionStore {
         )
     }
 
-    /// Populate subagent tools for Task/Agent tools using their agent JSONL files
-    private func populateSubagentToolsFromAgentFiles(
+    /// Read the tools of every finished subagent, keyed by the Task tool id
+    private func loadSubagentTools(
         sessionId: String,
-        session: inout SessionState,
         cwd: String,
         structuredResults: [String: ToolResultData]
-    ) async {
+    ) async -> [String: [SubagentToolInfo]] {
+        var result: [String: [SubagentToolInfo]] = [:]
+        for (taskToolId, structuredResult) in structuredResults {
+            guard case .task(let task) = structuredResult, !task.agentId.isEmpty else { continue }
+            result[taskToolId] = await ConversationParser.shared.parseSubagentTools(
+                sessionId: sessionId,
+                agentId: task.agentId,
+                cwd: cwd
+            )
+        }
+        return result
+    }
+
+    /// Populate subagent tools for Task/Agent tools using their agent JSONL files
+    private func populateSubagentTools(
+        _ toolsByTask: [String: [SubagentToolInfo]],
+        session: inout SessionState,
+        structuredResults: [String: ToolResultData]
+    ) {
         for i in 0..<session.chatItems.count {
             guard case .toolCall(var tool) = session.chatItems[i].type,
                   tool.isSubagentContainer,
@@ -726,13 +754,7 @@ actor SessionStore {
                 session.subagentState.agentDescriptions[taskResult.agentId] = description
             }
 
-            let subagentToolInfos = await ConversationParser.shared.parseSubagentTools(
-                sessionId: sessionId,
-                agentId: taskResult.agentId,
-                cwd: cwd
-            )
-
-            guard !subagentToolInfos.isEmpty else { continue }
+            guard let subagentToolInfos = toolsByTask[taskToolId], !subagentToolInfos.isEmpty else { continue }
 
             tool.subagentTools = subagentToolInfos.map { info in
                 SubagentToolCall(
@@ -1125,23 +1147,28 @@ actor SessionStore {
     /// True when the notch says "working" but the transcript says the turn is over.
     /// The transcript is the source of truth, so a lost hook event heals itself.
     private func finishedTurnIsStale(_ session: SessionState) -> Bool {
-        let startedAt: Date?
-        switch session.phase {
-        case .processing:
-            startedAt = session.lastPromptAt
-        case .waitingForApproval(let request):
-            startedAt = max(session.lastPromptAt ?? .distantPast, request.receivedAt)
-        default:
-            // A manual /compact runs after the turn ended, so it is not stale.
-            return false
-        }
+        let now = Date()
         let path = session.transcriptPath
             ?? ConversationParser.sessionFilePath(sessionId: session.sessionId, cwd: session.cwd)
+
+        switch session.phase {
+        case .processing:
+            break
+        case .waitingForApproval(let request):
+            // A background subagent may ask after the turn ended; that request is live.
+            guard case .finished(let end) = TurnState.read(path: path), end > request.receivedAt else { return false }
+        case .compacting:
+            // A manual /compact runs after the turn ended. Only give up on one that
+            // has been silent for long enough to have been cancelled.
+            guard let last = session.lastHookAt, now.timeIntervalSince(last) > TurnState.compactionTimeout else { return false }
+        default:
+            return false
+        }
         return TurnState.shouldCorrect(
             TurnState.read(path: path),
-            lastPromptAt: startedAt,
+            lastPromptAt: session.lastPromptAt,
             lastHookAt: session.lastHookAt,
-            now: Date()
+            now: now
         )
     }
 

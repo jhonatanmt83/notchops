@@ -20,6 +20,13 @@ nonisolated enum TurnState: Equatable, Sendable {
     /// hooks may still be in flight right after a turn ends.
     static let settleTime: TimeInterval = 3
 
+    /// A prompt missing from the transcript after this long never started a turn,
+    /// for example because another hook blocked it.
+    static let promptTimeout: TimeInterval = 30
+
+    /// Silence after which a compaction counts as cancelled.
+    static let compactionTimeout: TimeInterval = 300
+
     /// How much of the transcript tail is read first; doubled until an entry matches.
     private static let initialTail: UInt64 = 64 * 1024
     private static let maximumTail: UInt64 = 8 * 1024 * 1024
@@ -27,7 +34,7 @@ nonisolated enum TurnState: Equatable, Sendable {
     static func shouldCorrect(_ state: TurnState, lastPromptAt: Date?, lastHookAt: Date?, now: Date) -> Bool {
         guard case .finished(let end) = state else { return false }
         // The user already sent a newer prompt that the transcript does not show yet.
-        if let lastPromptAt, lastPromptAt > end { return false }
+        if let lastPromptAt, lastPromptAt > end, now.timeIntervalSince(lastPromptAt) < promptTimeout { return false }
         if let lastHookAt, now.timeIntervalSince(lastHookAt) < settleTime { return false }
         return now.timeIntervalSince(end) >= settleTime
     }

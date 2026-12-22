@@ -264,11 +264,9 @@ def main():
         state["status"] = "processing"
 
     elif event == "SessionStart":
-        # Compaction restarts the session mid-turn; PostCompact reports that phase
-        if data.get("source") == "compact":
-            sys.exit(0)
-        # New session starts waiting for user input
-        state["status"] = "waiting_for_input"
+        # Compaction restarts the session, possibly in the middle of a turn.
+        # Otherwise a new session starts waiting for user input.
+        state["status"] = "compacted" if data.get("source") == "compact" else "waiting_for_input"
 
     elif event == "SessionEnd":
         state["status"] = "ended"

@@ -101,6 +101,11 @@ class HookTests(unittest.TestCase):
             state, _ = run({"hook_event_name": "PostCompact", "session_id": "s", "trigger": trigger})
             self.assertEqual(state["status"], status)
 
+    def test_session_start_after_compaction_is_distinct(self):
+        for source, status in (("compact", "compacted"), ("startup", "waiting_for_input")):
+            state, _ = run({"hook_event_name": "SessionStart", "session_id": "s", "source": source})
+            self.assertEqual(state["status"], status)
+
     def test_forwards_transcript_and_agent(self):
         state, _ = run({"hook_event_name": "Stop", "session_id": "s", "transcript_path": "/t", "agent_id": "a"})
         self.assertEqual((state["status"], state["transcript_path"], state["agent_id"]), ("waiting_for_input", "/t", "a"))
