@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -20,6 +21,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !ensureSingleInstance() {
             NSApplication.shared.terminate(nil)
             return
+        }
+
+        // Passed by scripts/install.sh; the menu turns it off
+        if CommandLine.arguments.contains("--launch-at-login"), SMAppService.mainApp.status != .enabled {
+            do { try SMAppService.mainApp.register() } catch { NSLog("Launch at login failed: \(error)") }
         }
 
         HookInstaller.installIfNeeded()

@@ -542,8 +542,11 @@ actor SessionStore {
     private func processSocketFailure(sessionId: String, toolUseId: String) async {
         guard var session = sessions[sessionId] else { return }
 
-        // Mark the failed tool's status as error
-        updateToolStatus(in: &session, toolId: toolUseId, status: .error)
+        // The hook is gone, so the request was answered in the terminal. Later
+        // events tell the result; the transcript check covers an interruption.
+        if session.pendingRequests[toolUseId]?.toolUseId.hasPrefix(HookSocketServer.localIdPrefix) != true {
+            updateToolStatus(in: &session, toolId: toolUseId, status: .running)
+        }
         session.pendingRequests.removeValue(forKey: toolUseId)
 
         // Check if there are other tools still waiting for approval
@@ -552,15 +555,11 @@ actor SessionStore {
             let newPhase = SessionPhase.waitingForApproval(context(for: nextPending, in: session))
             if session.phase.canTransition(to: newPhase) {
                 session.phase = newPhase
-                Self.logger.debug("Switched to next pending tool after socket failure: \(nextPending.id.prefix(12), privacy: .public)")
+                Self.logger.debug("Switched to next pending tool after it was answered elsewhere: \(nextPending.id.prefix(12), privacy: .public)")
             }
         } else {
-            // No more pending tools - clear permission state
-            if case .waitingForApproval(let ctx) = session.phase, ctx.toolUseId == toolUseId {
-                session.phase = .idle
-            } else if case .waitingForApproval = session.phase {
-                // The failed tool wasn't in phase context, but no others pending
-                session.phase = .idle
+            if case .waitingForApproval = session.phase {
+                session.phase = .processing
             }
         }
 

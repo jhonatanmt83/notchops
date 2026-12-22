@@ -20,6 +20,7 @@ struct NotchView: View {
     @StateObject private var sessionMonitor = ClaudeSessionMonitor()
     @StateObject private var activityCoordinator = NotchActivityCoordinator.shared
     @ObservedObject private var noticeCenter = NoticeCenter.shared
+    @ObservedObject private var focusTimer = FocusTimer.shared
     @State private var previousNotices: Set<Notice> = []
     @State private var previousPendingIds: Set<String> = []
     @State private var previousWaitingForInputIds: Set<String> = []
@@ -74,6 +75,12 @@ struct NotchView: View {
         (hasPendingPermission ? 18 : 0) + (hasNotices ? 18 : 0)
     }
 
+    /// Extra room on each side while closed. Both sides get the same, so the
+    /// middle stays behind the physical notch.
+    private var closedExtraWidth: CGFloat {
+        max(indicatorsWidth, focusTimer.isRunning ? 42 : 0)
+    }
+
     // MARK: - Sizing
 
     private var closedNotchSize: CGSize {
@@ -90,15 +97,15 @@ struct NotchView: View {
             switch activityCoordinator.expandingActivity.type {
             case .claude:
                 let baseWidth = 2 * max(0, closedNotchSize.height - 12) + 20
-                return baseWidth + indicatorsWidth
+                return baseWidth + 2 * closedExtraWidth
             case .none:
                 break
             }
         }
 
         // Expand for pending permissions (left indicator) or waiting for input (checkmark on right)
-        if hasPendingPermission || hasWaitingForInput || hasNotices {
-            return 2 * max(0, closedNotchSize.height - 12) + 20 + indicatorsWidth
+        if hasPendingPermission || hasWaitingForInput || hasNotices || focusTimer.isRunning {
+            return 2 * max(0, closedNotchSize.height - 12) + 20 + 2 * closedExtraWidth
         }
 
         return 0
@@ -184,6 +191,7 @@ struct NotchView: View {
                     .animation(.smooth, value: hasPendingPermission)
                     .animation(.smooth, value: hasWaitingForInput)
                     .animation(.smooth, value: hasNotices)
+                    .animation(.smooth, value: focusTimer.isRunning)
                     .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isBouncing)
                     .contentShape(Rectangle())
                     .onHover { hovering in
@@ -213,7 +221,7 @@ struct NotchView: View {
             sessionMonitor.startMonitoring()
             // Notices already there were announced before
             previousNotices = Set(noticeCenter.notices)
-            if hasNotices { isVisible = true }
+            if hasNotices || focusTimer.isRunning { isVisible = true }
             // On non-notched devices, keep visible so users have a target to interact with
             if !viewModel.hasPhysicalNotch {
                 isVisible = true
@@ -221,6 +229,9 @@ struct NotchView: View {
         }
         .onChange(of: viewModel.status) { oldStatus, newStatus in
             handleStatusChange(from: oldStatus, to: newStatus)
+        }
+        .onChange(of: focusTimer.isRunning) { _, _ in
+            handleProcessingChange()
         }
         .onChange(of: noticeCenter.notices) { _, notices in
             handleNoticesChange(notices)
@@ -242,7 +253,7 @@ struct NotchView: View {
 
     /// Whether to show the expanded closed state (processing, pending permission, or waiting for input)
     private var showClosedActivity: Bool {
-        isProcessing || hasPendingPermission || hasWaitingForInput || hasNotices
+        isProcessing || hasPendingPermission || hasWaitingForInput || hasNotices || focusTimer.isRunning
     }
 
     @ViewBuilder
@@ -294,7 +305,7 @@ struct NotchView: View {
                             .accessibilityLabel("\(noticeCenter.notices.count) notices")
                     }
                 }
-                .frame(width: viewModel.status == .opened ? nil : sideWidth + indicatorsWidth)
+                .frame(width: viewModel.status == .opened ? nil : sideWidth + closedExtraWidth)
                 .padding(.leading, viewModel.status == .opened ? 8 : 0)
             }
 
@@ -316,21 +327,29 @@ struct NotchView: View {
 
             // Right side - spinner when processing/pending, checkmark when waiting for input
             if showClosedActivity {
-                if isProcessing || hasPendingPermission {
-                    ProcessingSpinner()
-                        .matchedGeometryEffect(id: "spinner", in: activityNamespace, isSource: showClosedActivity)
-                        .frame(width: viewModel.status == .opened ? 20 : sideWidth)
-                        .padding(.trailing, viewModel.status == .opened ? 0 : 4)
-                } else if hasWaitingForInput {
-                    // Checkmark for waiting-for-input on the right side
-                    ReadyForInputIndicatorIcon(size: 14, color: TerminalColors.green)
-                        .matchedGeometryEffect(id: "spinner", in: activityNamespace, isSource: showClosedActivity)
-                        .frame(width: viewModel.status == .opened ? 20 : sideWidth)
-                        .padding(.trailing, viewModel.status == .opened ? 0 : 4)
-                } else if viewModel.status != .opened {
-                    // Only notices: keep both sides balanced around the notch
-                    Color.clear.frame(width: sideWidth + 4)
+                HStack(spacing: 2) {
+                    if focusTimer.isRunning, viewModel.status != .opened {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(FocusTimer.text(focusTimer.remaining(now: context.date)))
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundColor(TerminalColors.amber)
+                                .fixedSize()
+                        }
+                    }
+                    if isProcessing || hasPendingPermission {
+                        ProcessingSpinner()
+                            .matchedGeometryEffect(id: "spinner", in: activityNamespace, isSource: showClosedActivity)
+                            .frame(width: viewModel.status == .opened ? 20 : sideWidth)
+                            .padding(.trailing, viewModel.status == .opened ? 0 : 4)
+                    } else if hasWaitingForInput {
+                        // Checkmark for waiting-for-input on the right side
+                        ReadyForInputIndicatorIcon(size: 14, color: TerminalColors.green)
+                            .matchedGeometryEffect(id: "spinner", in: activityNamespace, isSource: showClosedActivity)
+                            .frame(width: viewModel.status == .opened ? 20 : sideWidth)
+                            .padding(.trailing, viewModel.status == .opened ? 0 : 4)
+                    }
                 }
+                .frame(width: viewModel.status == .opened ? nil : sideWidth + 4 + closedExtraWidth, height: closedNotchSize.height)
             }
         }
         .frame(height: closedNotchSize.height)
@@ -423,7 +442,7 @@ struct NotchView: View {
             // Show claude activity when processing or waiting for permission
             activityCoordinator.showActivity(type: .claude)
             isVisible = true
-        } else if hasWaitingForInput || hasNotices {
+        } else if hasWaitingForInput || hasNotices || focusTimer.isRunning {
             // Keep visible for waiting-for-input but hide the processing spinner
             activityCoordinator.hideActivity()
             isVisible = true
@@ -435,7 +454,7 @@ struct NotchView: View {
             // Don't hide on non-notched devices - users need a visible target
             if viewModel.status == .closed && viewModel.hasPhysicalNotch {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    if !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !hasNotices && viewModel.status == .closed {
+                    if !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !hasNotices && !focusTimer.isRunning && viewModel.status == .closed {
                         isVisible = false
                     }
                 }
@@ -459,7 +478,7 @@ struct NotchView: View {
             // Don't hide on non-notched devices - users need a visible target
             guard viewModel.hasPhysicalNotch else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                if viewModel.status == .closed && !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !hasNotices && !activityCoordinator.expandingActivity.show {
+                if viewModel.status == .closed && !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !hasNotices && !focusTimer.isRunning && !activityCoordinator.expandingActivity.show {
                     isVisible = false
                 }
             }

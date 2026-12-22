@@ -132,6 +132,7 @@ class HookSocketServer {
 
     private var serverSocket: Int32 = -1
     private var acceptSource: DispatchSourceRead?
+    private var disconnectTimer: DispatchSourceTimer?
     private var eventHandler: HookEventHandler?
     private var permissionFailureHandler: PermissionFailureHandler?
     private let queue = DispatchQueue(label: "com.claudeisland.socket", qos: .userInitiated)
@@ -217,12 +218,37 @@ class HookSocketServer {
             }
         }
         acceptSource?.resume()
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
+        timer.setEventHandler { [weak self] in self?.dropDisconnected() }
+        timer.resume()
+        disconnectTimer = timer
+    }
+
+    /// Claude Code ends the hook when the request is answered in the terminal.
+    /// Nobody waits for a reply any more, so the card has to go.
+    private func dropDisconnected() {
+        permissionsLock.lock()
+        let gone = pendingPermissions.values.filter { pending in
+            var byte: UInt8 = 0
+            let count = recv(pending.clientSocket, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+            return count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+        }
+        for pending in gone {
+            pendingPermissions.removeValue(forKey: pending.toolUseId)
+            close(pending.clientSocket)
+        }
+        permissionsLock.unlock()
+        for pending in gone { permissionFailureHandler?(pending.sessionId, pending.toolUseId) }
     }
 
     /// Stop the socket server
     func stop() {
         acceptSource?.cancel()
         acceptSource = nil
+        disconnectTimer?.cancel()
+        disconnectTimer = nil
         unlink(Self.socketPath)
 
         permissionsLock.lock()

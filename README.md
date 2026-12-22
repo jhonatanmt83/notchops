@@ -75,6 +75,10 @@ Run the tests:
 scripts/test.sh
 ```
 
+### Install
+
+`scripts/install.sh` builds the app, copies it to `/Applications`, opens it and turns on **Launch at Login**. Run it again to update.
+
 ## How it works
 
 On launch, NotchOps adds its hooks to Claude Code's `settings.json` and keeps the previous version in `settings.json.notchops-backup`. The hooks report session state through a Unix socket at `/tmp/notchops.sock`. Turn them off under **Hooks** in the menu.
