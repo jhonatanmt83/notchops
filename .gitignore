@@ -41,3 +41,6 @@ releases/
 # Xcode backup
 *.xcodeproj.backup/
 CLAUDE.md
+
+# Python
+__pycache__/

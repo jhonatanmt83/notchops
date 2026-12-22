@@ -55,7 +55,9 @@ private func evaluate(_ lines: String...) -> TurnState {
         let later = endDate.addingTimeInterval(60)
         #expect(TurnState.shouldCorrect(state, lastPromptAt: endDate - 60, lastHookAt: endDate, now: later))
         #expect(TurnState.shouldCorrect(state, lastPromptAt: nil, lastHookAt: nil, now: later))
-        #expect(!TurnState.shouldCorrect(state, lastPromptAt: endDate + 10, lastHookAt: endDate, now: later))
+        #expect(!TurnState.shouldCorrect(state, lastPromptAt: endDate + 40, lastHookAt: endDate, now: later))
+        // A prompt that never reached the transcript (blocked by a hook) must not disable the check forever.
+        #expect(TurnState.shouldCorrect(state, lastPromptAt: endDate + 10, lastHookAt: endDate + 10, now: endDate + 41))
         #expect(!TurnState.shouldCorrect(state, lastPromptAt: nil, lastHookAt: later - 1, now: later))
         #expect(!TurnState.shouldCorrect(.active, lastPromptAt: nil, lastHookAt: nil, now: later))
     }

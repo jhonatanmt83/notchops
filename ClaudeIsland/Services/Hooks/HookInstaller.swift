@@ -32,11 +32,15 @@ struct HookInstaller {
     }
 
     static func updateSettings(at settingsURL: URL) {
+        // These run subprocesses. Doing it before reading keeps the time between
+        // reading and writing short, so an edit made meanwhile is not lost.
+        let python = detectPython()
+        let installedVersion = detectClaudeCodeVersion()
+
         // An existing file we cannot parse must be left alone: starting from an
         // empty dictionary would wipe every setting the user has.
         guard var json = readSettings(at: settingsURL) else { return }
 
-        let python = detectPython()
         let command = "\(python) \(ClaudePaths.hookScriptShellPath)"
         let hookEntry: [[String: Any]] = [["type": "command", "command": command]]
         let hookEntryWithTimeout: [[String: Any]] = [["type": "command", "command": command, "timeout": 86400]]
@@ -70,7 +74,6 @@ struct HookInstaller {
         // Register only hooks the installed Claude Code version supports.
         // When detection fails, fall back to the baseline set that every
         // Claude Code version has supported (no new v1.3+ hooks).
-        let installedVersion = detectClaudeCodeVersion()
         let hookEvents = supportedHookEvents(
             for: installedVersion,
             withMatcher: withMatcher,
@@ -100,7 +103,7 @@ struct HookInstaller {
     /// Writes only when something changed, keeps a backup of the previous file,
     /// and follows symlinks so a dotfiles-managed settings.json stays linked.
     static func writeSettings(_ json: [String: Any], to url: URL) {
-        let target = url.resolvingSymlinksInPath()
+        let target = linkTarget(of: url)
         if let current = readSettings(at: target), NSDictionary(dictionary: current).isEqual(to: json) {
             return
         }
@@ -109,11 +112,23 @@ struct HookInstaller {
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         ) else { return }
 
+        let manager = FileManager.default
+        let mode = (try? manager.attributesOfItem(atPath: target.path))?[.posixPermissions] ?? 0o600
         if let previous = try? Data(contentsOf: target) {
-            let backup = target.appendingPathExtension("notchops-backup")
-            guard (try? previous.write(to: backup, options: .atomic)) != nil else { return }
+            // Settings can hold secrets, so the copy is private from the start.
+            let backup = target.appendingPathExtension("notchops-backup").path
+            try? manager.removeItem(atPath: backup)
+            guard manager.createFile(atPath: backup, contents: previous, attributes: [.posixPermissions: 0o600]) else { return }
         }
-        try? data.write(to: target, options: .atomic)
+        guard (try? data.write(to: target, options: .atomic)) != nil else { return }
+        try? manager.setAttributes([.posixPermissions: mode], ofItemAtPath: target.path)
+    }
+
+    /// Where a symlink points, even when the target does not exist yet.
+    private static func linkTarget(of url: URL) -> URL {
+        guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path) else { return url }
+        let target = URL(fileURLWithPath: destination, relativeTo: url.deletingLastPathComponent()).absoluteURL
+        return target.resolvingSymlinksInPath()
     }
 
     // MARK: - Claude Code Version Detection
@@ -268,13 +283,11 @@ struct HookInstaller {
         let pythonScript = hooksDir.appendingPathComponent("notchops-state.py")
         let settings = ClaudePaths.settingsFile
 
-        try? FileManager.default.removeItem(at: pythonScript)
-
-        guard let data = try? Data(contentsOf: settings),
-              var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var hooks = json["hooks"] as? [String: Any] else {
-            return
-        }
+        // Keep the script while settings may still point to it: a missing hook file
+        // exits with code 2, which Claude Code treats as a block.
+        guard var json = readSettings(at: settings) else { return }
+        defer { try? FileManager.default.removeItem(at: pythonScript) }
+        guard var hooks = json["hooks"] as? [String: Any] else { return }
 
         for (event, value) in hooks {
             if var entries = value as? [[String: Any]] {

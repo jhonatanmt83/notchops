@@ -45,4 +45,21 @@ import Testing
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: settings.path)) != nil)
         #expect(try commands().isEmpty == false)
     }
+
+    @Test func danglingSymlinkCreatesItsTarget() throws {
+        try FileManager.default.createSymbolicLink(atPath: settings.path, withDestinationPath: "later.json")
+        HookInstaller.updateSettings(at: settings)
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: settings.path)) == "later.json")
+        #expect(try commands().isEmpty == false)
+    }
+
+    @Test func backupAndSettingsStayPrivate() throws {
+        try "{}".write(to: settings, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settings.path)
+        HookInstaller.updateSettings(at: settings)
+        for path in [settings.path, settings.path + ".notchops-backup"] {
+            let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+        }
+    }
 }
