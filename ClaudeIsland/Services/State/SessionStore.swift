@@ -8,7 +8,6 @@
 
 import Combine
 import Foundation
-import Mixpanel
 import os.log
 
 /// Central state manager for all Claude sessions
@@ -126,11 +125,6 @@ actor SessionStore {
         let isNewSession = sessions[sessionId] == nil
         var session = sessions[sessionId] ?? createSession(from: event)
 
-        // Track new session in Mixpanel
-        if isNewSession {
-            Mixpanel.mainInstance().track(event: "Session Started")
-        }
-
         session.pid = event.pid
         if let pid = event.pid {
             let tree = ProcessTreeBuilder.shared.buildTree()
@@ -147,9 +141,20 @@ actor SessionStore {
             return
         }
 
-        let newPhase = event.determinePhase()
+        session.lastHookAt = Date()
+        if let path = event.transcriptPath {
+            session.transcriptPath = path
+        }
+        if event.event == "UserPromptSubmit" {
+            session.lastPromptAt = Date()
+        }
 
-        if session.phase.canTransition(to: newPhase) {
+        let newPhase = event.determinePhase()
+        let turnFinished = session.phase == .waitingForInput || session.phase == .idle
+
+        if newPhase == .processing, turnFinished, !isNewSession, !event.startsWork {
+            Self.logger.debug("Ignoring late \(event.event, privacy: .public): the turn already finished")
+        } else if session.phase.canTransition(to: newPhase) {
             session.phase = newPhase
         } else {
             Self.logger.debug("Invalid transition: \(String(describing: session.phase), privacy: .public) -> \(String(describing: newPhase), privacy: .public), ignoring")
@@ -158,6 +163,12 @@ actor SessionStore {
         if event.event == "PermissionRequest", let toolUseId = event.toolUseId {
             Self.logger.debug("Setting tool \(toolUseId.prefix(12), privacy: .public) status to waitingForApproval")
             updateToolStatus(in: &session, toolId: toolUseId, status: .waitingForApproval)
+            if case .waitingForApproval(let context) = newPhase {
+                session.pendingRequests[toolUseId] = context
+            }
+        }
+        if event.event == "Stop" {
+            session.pendingRequests.removeAll()
         }
 
         processToolTracking(event: event, session: &session)
@@ -384,16 +395,12 @@ actor SessionStore {
 
         // Update tool status in chat history first
         updateToolStatus(in: &session, toolId: toolUseId, status: .running)
+        session.pendingRequests.removeValue(forKey: toolUseId)
 
         // Check if there are other tools still waiting for approval
         if let nextPending = findNextPendingTool(in: session, excluding: toolUseId) {
             // Another tool is waiting - stay in waitingForApproval with that tool's context
-            let newPhase = SessionPhase.waitingForApproval(PermissionContext(
-                toolUseId: nextPending.id,
-                toolName: nextPending.name,
-                toolInput: nil,  // We don't have the input stored in chatItems
-                receivedAt: nextPending.timestamp
-            ))
+            let newPhase = SessionPhase.waitingForApproval(context(for: nextPending, in: session))
             if session.phase.canTransition(to: newPhase) {
                 session.phase = newPhase
                 Self.logger.debug("Switched to next pending tool: \(nextPending.id.prefix(12), privacy: .public)")
@@ -452,12 +459,7 @@ actor SessionStore {
         // If the completed tool was the one in the phase context, switch to next pending or processing
         if case .waitingForApproval(let ctx) = session.phase, ctx.toolUseId == toolUseId {
             if let nextPending = findNextPendingTool(in: session, excluding: toolUseId) {
-                let newPhase = SessionPhase.waitingForApproval(PermissionContext(
-                    toolUseId: nextPending.id,
-                    toolName: nextPending.name,
-                    toolInput: nil,
-                    receivedAt: nextPending.timestamp
-                ))
+                let newPhase = SessionPhase.waitingForApproval(context(for: nextPending, in: session))
                 session.phase = newPhase
                 Self.logger.debug("Switched to next pending tool after completion: \(nextPending.id.prefix(12), privacy: .public)")
             } else {
@@ -468,6 +470,16 @@ actor SessionStore {
         }
 
         sessions[sessionId] = session
+    }
+
+    /// Queued requests keep their input, so the next card shows what it asks for.
+    private func context(
+        for tool: (id: String, name: String, timestamp: Date),
+        in session: SessionState
+    ) -> PermissionContext {
+        session.pendingRequests[tool.id] ?? PermissionContext(
+            toolUseId: tool.id, toolName: tool.name, toolInput: nil, receivedAt: tool.timestamp
+        )
     }
 
     /// Find the next tool waiting for approval (excluding a specific tool ID)
@@ -486,16 +498,12 @@ actor SessionStore {
 
         // Update tool status in chat history first
         updateToolStatus(in: &session, toolId: toolUseId, status: .error)
+        session.pendingRequests.removeValue(forKey: toolUseId)
 
         // Check if there are other tools still waiting for approval
         if let nextPending = findNextPendingTool(in: session, excluding: toolUseId) {
             // Another tool is waiting - stay in waitingForApproval with that tool's context
-            let newPhase = SessionPhase.waitingForApproval(PermissionContext(
-                toolUseId: nextPending.id,
-                toolName: nextPending.name,
-                toolInput: nil,
-                receivedAt: nextPending.timestamp
-            ))
+            let newPhase = SessionPhase.waitingForApproval(context(for: nextPending, in: session))
             if session.phase.canTransition(to: newPhase) {
                 session.phase = newPhase
                 Self.logger.debug("Switched to next pending tool after denial: \(nextPending.id.prefix(12), privacy: .public)")
@@ -522,16 +530,12 @@ actor SessionStore {
 
         // Mark the failed tool's status as error
         updateToolStatus(in: &session, toolId: toolUseId, status: .error)
+        session.pendingRequests.removeValue(forKey: toolUseId)
 
         // Check if there are other tools still waiting for approval
         if let nextPending = findNextPendingTool(in: session, excluding: toolUseId) {
             // Another tool is waiting - switch to that tool's context
-            let newPhase = SessionPhase.waitingForApproval(PermissionContext(
-                toolUseId: nextPending.id,
-                toolName: nextPending.name,
-                toolInput: nil,
-                receivedAt: nextPending.timestamp
-            ))
+            let newPhase = SessionPhase.waitingForApproval(context(for: nextPending, in: session))
             if session.phase.canTransition(to: newPhase) {
                 session.phase = newPhase
                 Self.logger.debug("Switched to next pending tool after socket failure: \(nextPending.id.prefix(12), privacy: .public)")
@@ -1069,14 +1073,14 @@ actor SessionStore {
     }
 
     /// Recheck status of all active sessions
-    private func recheckAllSessions() {
-        var removedSession = false
+    func recheckAllSessions() {
+        var changed = false
 
         for (sessionId, session) in Array(sessions) {
             if session.phase == .ended {
                 sessions.removeValue(forKey: sessionId)
                 cancelPendingSync(sessionId: sessionId)
-                removedSession = true
+                changed = true
                 continue
             }
 
@@ -1086,9 +1090,19 @@ actor SessionStore {
                     Self.logger.info("Process \(pid) no longer running, ending session \(sessionId.prefix(8))")
                     sessions.removeValue(forKey: sessionId)
                     cancelPendingSync(sessionId: sessionId)
-                    removedSession = true
+                    changed = true
                     continue
                 }
+            }
+
+            if finishedTurnIsStale(session) {
+                Self.logger.info("Transcript shows a finished turn, correcting \(sessionId.prefix(8), privacy: .public)")
+                sessions[sessionId]?.phase = .waitingForInput
+                sessions[sessionId]?.subagentState = SubagentState()
+                sessions[sessionId]?.pendingRequests.removeAll()
+                changed = true
+                scheduleFileSync(sessionId: sessionId, cwd: session.cwd)
+                continue
             }
 
             let needsSync: Bool
@@ -1103,9 +1117,32 @@ actor SessionStore {
             }
         }
 
-        if removedSession {
+        if changed {
             publishState()
         }
+    }
+
+    /// True when the notch says "working" but the transcript says the turn is over.
+    /// The transcript is the source of truth, so a lost hook event heals itself.
+    private func finishedTurnIsStale(_ session: SessionState) -> Bool {
+        let startedAt: Date?
+        switch session.phase {
+        case .processing:
+            startedAt = session.lastPromptAt
+        case .waitingForApproval(let request):
+            startedAt = max(session.lastPromptAt ?? .distantPast, request.receivedAt)
+        default:
+            // A manual /compact runs after the turn ended, so it is not stale.
+            return false
+        }
+        let path = session.transcriptPath
+            ?? ConversationParser.sessionFilePath(sessionId: session.sessionId, cwd: session.cwd)
+        return TurnState.shouldCorrect(
+            TurnState.read(path: path),
+            lastPromptAt: startedAt,
+            lastHookAt: session.lastHookAt,
+            now: Date()
+        )
     }
 
     /// Check if a process is still running

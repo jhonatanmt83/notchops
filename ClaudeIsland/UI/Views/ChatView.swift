@@ -69,7 +69,14 @@ struct ChatView: View {
 
                 // Approval bar, interactive prompt, or Input bar
                 if let tool = approvalTool {
-                    if tool == "AskUserQuestion" {
+                    if tool == "AskUserQuestion", let request = session.activePermission,
+                       case let questions = PendingQuestion.parse(request.toolInput), !questions.isEmpty {
+                        QuestionBar(questions: questions) { answers in
+                            sessionMonitor.approvePermission(sessionId: sessionId, answers: answers)
+                        }
+                        .id(request.toolUseId)
+                        .transition(.opacity)
+                    } else if tool == "AskUserQuestion" {
                         // Interactive tools - show prompt to answer in terminal
                         interactivePromptBar
                             .transition(.asymmetric(
@@ -412,7 +419,9 @@ struct ChatView: View {
         ChatApprovalBar(
             tool: tool,
             toolInput: session.pendingToolInput,
+            alwaysLabel: session.activePermission?.alwaysLabel,
             onApprove: { approvePermission() },
+            onAlways: { sessionMonitor.approvePermission(sessionId: sessionId, always: true) },
             onDeny: { denyPermission() }
         )
     }
@@ -1116,7 +1125,9 @@ struct ChatInteractivePromptBar: View {
 struct ChatApprovalBar: View {
     let tool: String
     let toolInput: String?
+    let alwaysLabel: String?
     let onApprove: () -> Void
+    let onAlways: () -> Void
     let onDeny: () -> Void
 
     @State private var showContent = false
@@ -1157,6 +1168,11 @@ struct ChatApprovalBar: View {
             .buttonStyle(.plain)
             .opacity(showDenyButton ? 1 : 0)
             .scaleEffect(showDenyButton ? 1 : 0.8)
+
+            if let alwaysLabel {
+                AlwaysButton(label: alwaysLabel, fontSize: 13, action: onAlways)
+                    .opacity(showAllowButton ? 1 : 0)
+            }
 
             // Allow button
             Button {

@@ -14,6 +14,8 @@ struct PermissionContext: Sendable {
     let toolName: String
     let toolInput: [String: AnyCodable]?
     let receivedAt: Date
+    /// What "Always" would allow; nil hides the button
+    var alwaysLabel: String? = nil
 
     /// Format tool input for display
     var formattedInput: String? {
@@ -120,6 +122,8 @@ enum SessionPhase: Sendable {
             return true  // Can become idle
         case (.waitingForInput, .compacting):
             return true
+        case (.waitingForInput, .waitingForApproval):
+            return true  // A background subagent can ask after the turn ended
 
         // WaitingForApproval transitions
         case (.waitingForApproval, .processing):

@@ -56,6 +56,14 @@ struct SessionState: Equatable, Identifiable, Sendable {
     // MARK: - Timestamps
 
     var lastActivity: Date
+    /// Transcript location reported by the hooks
+    var transcriptPath: String?
+    /// Full context of every request still waiting, keyed by tool use id
+    var pendingRequests: [String: PermissionContext] = [:]
+    /// When the last hook event arrived
+    var lastHookAt: Date?
+    /// When the user last submitted a prompt
+    var lastPromptAt: Date?
     var createdAt: Date
 
     // MARK: - Identifiable

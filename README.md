@@ -1,59 +1,48 @@
-<div align="center">
-  <img src="ClaudeIsland/Assets.xcassets/AppIcon.appiconset/icon_128x128.png" alt="Logo" width="100" height="100">
-  <h3 align="center">Vibe Notch (previously Claude Island)</h3>
-  <p align="center">
-    A macOS menu bar app that brings Dynamic Island-style notifications to Claude Code CLI sessions.
-    <br />
-    <br />
-    <a href="https://github.com/farouqaldori/vibe-notch/releases/latest" target="_blank" rel="noopener noreferrer">
-      <img src="https://img.shields.io/github/v/release/farouqaldori/vibe-notch?style=rounded&color=white&labelColor=000000&label=release" alt="Release Version" />
-    </a>
-    <a href="#" target="_blank" rel="noopener noreferrer">
-      <img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/farouqaldori/vibe-notch/total?style=rounded&color=white&labelColor=000000">
-    </a>
-  </p>
-</div>
+# NotchOps
 
-> **🟢 Actively maintained**
->
-> Launched v1.2 in December 2025, then took a 4-month break. v1.3 (April 2026) works through the backlog of contributor PRs and bug reports and kicks off a regular cadence again. Open PRs and issues are being reviewed — thanks for your patience.
+Your Mac's notch as an ops console: Claude Code sessions, approvals and questions without switching windows.
+
+NotchOps is a fork of [Vibe Notch](https://github.com/farouqaldori/vibe-notch) (previously Claude Island) by Farouq Aldori.
 
 ## Features
 
-- **Notch UI** — Animated overlay that expands from the MacBook notch
-- **Live Session Monitoring** — Track multiple Claude Code sessions in real-time
-- **Permission Approvals** — Approve or deny tool executions directly from the notch
-- **Chat History** — View full conversation history with markdown rendering
-- **Auto-Setup** — Hooks install automatically on first launch
+- **Live sessions**: every Claude Code session and what it is doing
+- **Status that corrects itself**: the notch checks the session transcript, so a late or lost event does not leave it on "Working"
+- **Approvals**: Deny, Allow, or Always (keeps the rule Claude Code suggests; hover to see it)
+- **Questions**: answer Claude's questions from the notch
+- **Chat history** with Markdown
+
+No analytics and no automatic updates.
 
 ## Requirements
 
-- macOS 15.6+
-- Claude Code CLI
+- macOS 15.6 or later
+- Claude Code
+- Python 3
 
-## Install
+## Build
 
-Download the latest release or build from source:
+The Command Line Tools with a macOS 26 SDK are enough. Xcode is optional.
 
 ```bash
-xcodebuild -scheme ClaudeIsland -configuration Release build
+scripts/build-app.sh
+open build/NotchOps.app
 ```
 
-## How It Works
+Run the tests:
 
-Vibe Notch installs hooks into `~/.claude/hooks/` that communicate session state via a Unix socket. The app listens for events and displays them in the notch overlay.
+```bash
+scripts/test.sh
+```
 
-When Claude needs permission to run a tool, the notch expands with approve/deny buttons—no need to switch to the terminal.
+## How it works
 
-## Analytics
+On launch, NotchOps adds its hooks to Claude Code's `settings.json` and keeps the previous version in `settings.json.notchops-backup`. The hooks report session state through a Unix socket at `/tmp/notchops.sock`. Turn them off under **Hooks** in the menu.
 
-Vibe Notch uses Mixpanel to collect anonymous usage data:
+NotchOps has its own hooks and socket, so it does not change a Vibe Notch installation. Quit Vibe Notch while using NotchOps, because both draw in the notch.
 
-- **App Launched** — App version, build number, macOS version
-- **Session Started** — When a new Claude Code session is detected
-
-No personal data or conversation content is collected.
+For an isolated run, set `CLAUDE_CONFIG_DIR` and `NOTCHOPS_SOCKET`.
 
 ## License
 
-Apache 2.0
+Apache 2.0. See [LICENSE.md](LICENSE.md) and [NOTICE](NOTICE).

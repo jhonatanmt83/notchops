@@ -12,14 +12,14 @@ struct HookInstaller {
     /// Install hook script and update settings.json on app launch
     static func installIfNeeded() {
         let hooksDir = ClaudePaths.hooksDir
-        let pythonScript = hooksDir.appendingPathComponent("claude-island-state.py")
+        let pythonScript = hooksDir.appendingPathComponent("notchops-state.py")
 
         try? FileManager.default.createDirectory(
             at: hooksDir,
             withIntermediateDirectories: true
         )
 
-        if let bundled = Bundle.main.url(forResource: "claude-island-state", withExtension: "py") {
+        if let bundled = Bundle.main.url(forResource: "notchops-state", withExtension: "py") {
             try? FileManager.default.removeItem(at: pythonScript)
             try? FileManager.default.copyItem(at: bundled, to: pythonScript)
             try? FileManager.default.setAttributes(
@@ -31,12 +31,10 @@ struct HookInstaller {
         updateSettings(at: ClaudePaths.settingsFile)
     }
 
-    private static func updateSettings(at settingsURL: URL) {
-        var json: [String: Any] = [:]
-        if let data = try? Data(contentsOf: settingsURL),
-           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            json = existing
-        }
+    static func updateSettings(at settingsURL: URL) {
+        // An existing file we cannot parse must be left alone: starting from an
+        // empty dictionary would wipe every setting the user has.
+        guard var json = readSettings(at: settingsURL) else { return }
 
         let python = detectPython()
         let command = "\(python) \(ClaudePaths.hookScriptShellPath)"
@@ -52,14 +50,14 @@ struct HookInstaller {
 
         var hooks = json["hooks"] as? [String: Any] ?? [:]
 
-        // Strip any existing Claude Island hooks from ALL event types first — even
+        // Strip any existing NotchOps hooks from ALL event types first — even
         // events we no longer register. Fixes users who installed v1.3 on an older
         // Claude Code and now have invalid keys like PermissionDenied sitting in
         // their settings.json (issue #85).
         var cleanedHooks: [String: Any] = [:]
         for (event, value) in hooks {
             if let entries = value as? [[String: Any]] {
-                let cleaned = entries.compactMap { removingClaudeIslandHooks(from: $0) }
+                let cleaned = entries.compactMap { removingOwnHooks(from: $0) }
                 if !cleaned.isEmpty {
                     cleanedHooks[event] = cleaned
                 }
@@ -88,12 +86,34 @@ struct HookInstaller {
 
         json["hooks"] = hooks
 
-        if let data = try? JSONSerialization.data(
-            withJSONObject: json,
-            options: [.prettyPrinted, .sortedKeys]
-        ) {
-            try? data.write(to: settingsURL)
+        writeSettings(json, to: settingsURL)
+    }
+
+    /// Empty dictionary when the file does not exist, nil when it exists but
+    /// cannot be read as a JSON object.
+    static func readSettings(at url: URL) -> [String: Any]? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    /// Writes only when something changed, keeps a backup of the previous file,
+    /// and follows symlinks so a dotfiles-managed settings.json stays linked.
+    static func writeSettings(_ json: [String: Any], to url: URL) {
+        let target = url.resolvingSymlinksInPath()
+        if let current = readSettings(at: target), NSDictionary(dictionary: current).isEqual(to: json) {
+            return
         }
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: json,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        ) else { return }
+
+        if let previous = try? Data(contentsOf: target) {
+            let backup = target.appendingPathExtension("notchops-backup")
+            guard (try? previous.write(to: backup, options: .atomic)) != nil else { return }
+        }
+        try? data.write(to: target, options: .atomic)
     }
 
     // MARK: - Claude Code Version Detection
@@ -231,7 +251,7 @@ struct HookInstaller {
                     if let entryHooks = entry["hooks"] as? [[String: Any]] {
                         for hook in entryHooks {
                             if let cmd = hook["command"] as? String,
-                               cmd.contains("claude-island-state.py") {
+                               cmd.contains("notchops-state.py") {
                                 return true
                             }
                         }
@@ -245,7 +265,7 @@ struct HookInstaller {
     /// Uninstall hooks from settings.json and remove script
     static func uninstall() {
         let hooksDir = ClaudePaths.hooksDir
-        let pythonScript = hooksDir.appendingPathComponent("claude-island-state.py")
+        let pythonScript = hooksDir.appendingPathComponent("notchops-state.py")
         let settings = ClaudePaths.settingsFile
 
         try? FileManager.default.removeItem(at: pythonScript)
@@ -258,7 +278,7 @@ struct HookInstaller {
 
         for (event, value) in hooks {
             if var entries = value as? [[String: Any]] {
-                entries = entries.compactMap { removingClaudeIslandHooks(from: $0) }
+                entries = entries.compactMap { removingOwnHooks(from: $0) }
 
                 if entries.isEmpty {
                     hooks.removeValue(forKey: event)
@@ -274,12 +294,7 @@ struct HookInstaller {
             json["hooks"] = hooks
         }
 
-        if let data = try? JSONSerialization.data(
-            withJSONObject: json,
-            options: [.prettyPrinted, .sortedKeys]
-        ) {
-            try? data.write(to: settings)
-        }
+        writeSettings(json, to: settings)
     }
 
     private static func detectPython() -> String {
@@ -300,12 +315,12 @@ struct HookInstaller {
         return "python"
     }
 
-    nonisolated private static func removingClaudeIslandHooks(from entry: [String: Any]) -> [String: Any]? {
+    nonisolated private static func removingOwnHooks(from entry: [String: Any]) -> [String: Any]? {
         guard var entryHooks = entry["hooks"] as? [[String: Any]] else {
             return entry
         }
 
-        entryHooks.removeAll(where: isClaudeIslandHook)
+        entryHooks.removeAll(where: isOwnHook)
         guard !entryHooks.isEmpty else { return nil }
 
         var updatedEntry = entry
@@ -313,8 +328,8 @@ struct HookInstaller {
         return updatedEntry
     }
 
-    nonisolated private static func isClaudeIslandHook(_ hook: [String: Any]) -> Bool {
+    nonisolated private static func isOwnHook(_ hook: [String: Any]) -> Bool {
         let cmd = hook["command"] as? String ?? ""
-        return cmd.contains("claude-island-state.py")
+        return cmd.contains("notchops-state.py")
     }
 }
