@@ -9,14 +9,16 @@ import Combine
 import Foundation
 
 enum Widget: String, CaseIterable, Identifiable {
-    case aws, system, timer, todos
+    case aws, system, limits, timer, todos, calendar
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .aws: return "AWS"
-        case .system: return "System"
+        case .system: return "CPU and RAM"
+        case .limits: return "Claude"
+        case .calendar: return "Calendar"
         case .timer: return "Timer"
         case .todos: return "To-dos"
         }
@@ -25,7 +27,8 @@ enum Widget: String, CaseIterable, Identifiable {
     var width: CGFloat {
         switch self {
         case .aws: return 120
-        case .system: return 150
+        case .system, .limits: return 158
+        case .calendar: return 210
         case .timer: return 190
         case .todos: return 210
         }
@@ -36,8 +39,8 @@ struct NotchTab: Identifiable, Equatable, Codable {
     static let agentsId = "agents"
     static let alertsId = "alerts"
     static let symbols = [
-        "house", "star", "bolt", "timer", "checklist", "cloud", "server.rack",
-        "cart", "shippingbox", "chart.bar", "wrench.and.screwdriver", "gamecontroller",
+        "house", "star", "calendar", "bolt", "timer", "checklist", "cloud", "server.rack",
+        "cart", "shippingbox", "chart.bar", "wrench.and.screwdriver",
     ]
 
     let id: String
@@ -87,12 +90,22 @@ final class NotchLayout: ObservableObject {
     }
 
     private static let key = "layout.tabs"
+    private static let versionKey = "layout.version"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         var tabs = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([NotchTab].self, from: $0) }
-            ?? [NotchTab(id: "home", name: "Home", symbol: "house", widgets: Widget.allCases)]
+            ?? [NotchTab(id: "home", name: "Home", symbol: "house", widgets: [.aws, .system, .timer, .todos])]
+        // Widgets added after the first version reach saved layouts once
+        let isOutdated = defaults.integer(forKey: Self.versionKey) < 2
+        if isOutdated, let home = tabs.firstIndex(where: { $0.id == "home" }) {
+            if !tabs[home].widgets.contains(.limits) {
+                let place = tabs[home].widgets.firstIndex(of: .system).map { $0 + 1 } ?? tabs[home].widgets.endIndex
+                tabs[home].widgets.insert(.limits, at: place)
+            }
+            tabs.insert(NotchTab(id: "calendar", name: "Calendar", symbol: "calendar", widgets: [.calendar]), at: home + 1)
+        }
         if !tabs.contains(where: { $0.id == NotchTab.agentsId }) {
             tabs.append(NotchTab(id: NotchTab.agentsId, name: "Agents", symbol: "sparkles"))
         }
@@ -100,6 +113,10 @@ final class NotchLayout: ObservableObject {
             tabs.append(NotchTab(id: NotchTab.alertsId, name: "Alerts", symbol: "bell"))
         }
         self.tabs = tabs
+        if isOutdated {
+            defaults.set(2, forKey: Self.versionKey)
+            defaults.set(try? JSONEncoder().encode(tabs), forKey: Self.key)
+        }
     }
 
     var visibleTabs: [NotchTab] { tabs.filter { !$0.isHidden } }

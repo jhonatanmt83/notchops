@@ -41,6 +41,8 @@ struct BoardView: View {
         switch widget {
         case .aws: AwsWidget()
         case .system: SystemWidget()
+        case .limits: LimitsWidget()
+        case .calendar: CalendarWidget()
         case .timer: TimerWidget()
         case .todos: TodoWidget()
         }
@@ -114,17 +116,13 @@ private struct SystemWidget: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Gauge(symbol: "cpu", value: stats.cpu, color: TerminalColors.green)
-                .accessibilityLabel("CPU")
-            if let battery = stats.battery {
-                Gauge(
-                    symbol: battery.isCharging ? "battery.100.bolt" : "battery.75",
-                    value: battery.level,
-                    color: battery.level <= 0.2 && !battery.isCharging ? TerminalColors.red : TerminalColors.amber
-                )
-                .accessibilityLabel("Battery")
-            }
+            Gauge(title: "CPU", value: stats.cpu, color: TerminalColors.green)
+            Gauge(title: "RAM", value: stats.memory?.share, color: TerminalColors.blue)
+                .help(stats.memory.map {
+                    "\($0.used.formatted(.byteCount(style: .memory))) of \($0.total.formatted(.byteCount(style: .memory)))"
+                } ?? "")
         }
+        .frame(maxWidth: .infinity)
         // Only runs while the widget is on screen
         .task {
             stats.refresh()
@@ -135,36 +133,85 @@ private struct SystemWidget: View {
             }
         }
     }
+}
 
-    private struct Gauge: View {
-        let symbol: String
-        let value: Double?
-        let color: Color
+// MARK: - Claude limits
 
-        var body: some View {
-            VStack(spacing: 6) {
-                HStack(spacing: 2) {
-                    Image(systemName: symbol).foregroundColor(.white.opacity(0.6))
-                    Spacer(minLength: 0)
-                    Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
-                        .foregroundColor(color)
-                        .fixedSize()
+private struct LimitsWidget: View {
+    @ObservedObject private var limits = ClaudeLimits.shared
+    @State private var now = Date()
+
+    var body: some View {
+        Group {
+            if limits.session == nil, limits.week == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    WidgetTitle(text: "Claude limits")
+                    Text("Waiting for data from the status line")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.4))
                 }
-                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-
-                GeometryReader { area in
-                    Rectangle()
-                        .fill(color.opacity(0.25))
-                        .overlay(alignment: .top) { color.frame(height: 1.5) }
-                        .frame(height: max(1.5, area.size.height * min(1, value ?? 0)))
-                        .frame(maxHeight: .infinity, alignment: .bottom)
+            } else {
+                HStack(spacing: 8) {
+                    gauge("5h", limits.session, resetFormat: .dateTime.hour().minute())
+                    gauge("Week", limits.week, resetFormat: .dateTime.weekday().hour())
                 }
-                .animation(.smooth, value: value)
+                .frame(maxWidth: .infinity)
             }
-            .padding(8)
-            .frame(width: 63)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
         }
+        .task {
+            while !Task.isCancelled {
+                limits.refresh()
+                now = Date()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func gauge(_ title: String, _ window: UsageWindow?, resetFormat: Date.FormatStyle) -> some View {
+        let window = window?.current(now: now)
+        let used = window?.used ?? 0
+        let isActive = window.map { $0.resetsAt > now } ?? false
+        return Gauge(
+            title: title, value: window?.used,
+            color: used >= 0.9 ? TerminalColors.red : used >= 0.7 ? TerminalColors.amber : TerminalColors.prompt,
+            caption: isActive ? window?.resetsAt.formatted(resetFormat) : nil
+        )
+        .help(isActive ? "Resets \(window?.resetsAt.formatted(date: .abbreviated, time: .shortened) ?? "")" : "")
+    }
+}
+
+/// Column filled from the bottom
+private struct Gauge: View {
+    let title: String
+    let value: Double?
+    let color: Color
+    var caption: String? = nil
+
+    var body: some View {
+        VStack(spacing: 6) {
+            VStack(spacing: 1) {
+                Text(title).foregroundColor(.white.opacity(0.5))
+                Text(value.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
+                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                    .foregroundColor(color)
+            }
+            GeometryReader { area in
+                Rectangle()
+                    .fill(color.opacity(0.25))
+                    .overlay(alignment: .top) { color.frame(height: 1.5) }
+                    .frame(height: max(1.5, area.size.height * min(1, value ?? 0)))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .animation(.smooth, value: value)
+            if let caption {
+                Text(caption).foregroundColor(.white.opacity(0.5)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .font(.system(size: 10, weight: .medium))
+        .padding(8)
+        .frame(width: 63)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+        .accessibilityElement(children: .combine)
     }
 }
 

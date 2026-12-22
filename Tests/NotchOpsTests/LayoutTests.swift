@@ -16,7 +16,7 @@ import Testing
 
     @Test func customTabsSurviveARestart() {
         let layout = NotchLayout(defaults: defaults)
-        #expect(layout.visibleTabs.map(\.name) == ["Home", "Agents", "Alerts"])
+        #expect(layout.visibleTabs.map(\.name) == ["Home", "Calendar", "Agents", "Alerts"])
         let tab = layout.addTab()
         layout.rename(tab.id, to: "Stores")
         layout.setSymbol(tab.id, to: "cart")
@@ -27,7 +27,7 @@ import Testing
 
         let reloaded = NotchLayout(defaults: defaults)
         #expect(reloaded.tabs == layout.tabs)
-        #expect(reloaded.visibleTabs.map(\.name) == ["Home", "Agents", "Stores"])
+        #expect(reloaded.visibleTabs.map(\.name) == ["Home", "Calendar", "Agents", "Stores"])
         #expect(reloaded.tab(tab.id)?.widgets == [.todos, .aws])
         #expect(reloaded.showsAlertsTab == false)
     }
@@ -38,6 +38,7 @@ import Testing
         layout.remove(NotchTab.agentsId)
         layout.remove(NotchTab.alertsId)
         layout.remove("home")
+        layout.remove("calendar")
         #expect(layout.visibleTabs.map(\.id) == [NotchTab.agentsId, NotchTab.alertsId])
         layout.move(NotchTab.agentsId, by: -1)
         #expect(layout.tabs.first?.id == NotchTab.agentsId)
@@ -49,6 +50,20 @@ import Testing
         let layout = NotchLayout(defaults: defaults)
         #expect(layout.tab("x")?.widgets == [.timer])
         #expect(layout.tab(NotchTab.agentsId) != nil)
+    }
+
+    @Test func savedLayoutsGetNewWidgetsOnlyOnce() {
+        let saved = #"[{"id":"home","name":"Mine","symbol":"star","isHidden":false,"widgets":["system","todos"]}]"#
+        defaults.set(Data(saved.utf8), forKey: "layout.tabs")
+        let layout = NotchLayout(defaults: defaults)
+        #expect(layout.tab("home")?.widgets == [.system, .limits, .todos])
+        #expect(layout.tabs.map(\.id).prefix(2) == ["home", "calendar"])
+        layout.remove("calendar")
+        layout.toggle(.limits, in: "home")
+
+        let reloaded = NotchLayout(defaults: defaults)
+        #expect(reloaded.tab("home")?.widgets == [.system, .todos])
+        #expect(reloaded.tab("calendar") == nil)
     }
 
     @Test func reopensTheLastTabAndRequestsOpenAgents() {
@@ -133,5 +148,54 @@ import Testing
     @Test func cpuLoadUsesTheChangeBetweenReadings() {
         #expect(SystemStats.load(from: .init(busy: 100, total: 1000), to: .init(busy: 150, total: 1200)) == 0.25)
         #expect(SystemStats.load(from: .init(busy: 100, total: 1000), to: .init(busy: 100, total: 1000)) == nil)
+    }
+
+    @Test func limitsKeepTheNewestNumbers() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("limits-\(UUID().uuidString).json")
+        func write(_ session: Int, reset: Int) throws {
+            try #"{"rate_limits":{"five_hour":{"used_percentage":\#(session),"resets_at":\#(reset)},"seven_day":{"used_percentage":8,"resets_at":3000}}}"#
+                .write(to: file, atomically: true, encoding: .utf8)
+        }
+        let limits = ClaudeLimits(file: file)
+        limits.refresh()
+        #expect(limits.session == nil)
+        try write(18, reset: 1000)
+        limits.refresh()
+        #expect(limits.session?.used == 0.18 && limits.week?.used == 0.08)
+        // An idle session repeats an older value, then one without limits writes
+        try write(12, reset: 1000)
+        limits.refresh()
+        #expect(limits.session?.used == 0.18)
+        try "{}".write(to: file, atomically: true, encoding: .utf8)
+        limits.refresh()
+        #expect(limits.session?.used == 0.18)
+        #expect(limits.session?.current(now: Date(timeIntervalSince1970: 1001)).used == 0)
+        try write(2, reset: 2000)
+        limits.refresh()
+        #expect(limits.session?.used == 0.02)
+    }
+
+    @Test func memoryIsWithinTheInstalledAmount() throws {
+        let stats = SystemStats()
+        stats.refresh()
+        let memory = try #require(stats.memory)
+        #expect(memory.used > 0 && memory.used <= memory.total)
+    }
+
+    @Test func calendarGridAndEventDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.firstWeekday = 2
+        func date(_ day: Int, _ hour: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+        }
+        // 1 December 2026 is a Tuesday
+        let grid = CalendarStore.grid(for: date(22), calendar: calendar)
+        #expect(grid.first == .some(nil) && grid[1] == date(1) && grid.compactMap(\.self).count == 31)
+
+        let trip = CalendarEvent(id: "a", title: "Trip", start: date(10, 20), end: date(12), isAllDay: false, color: nil)
+        #expect([9, 10, 11, 12].map { trip.occurs(on: date($0), calendar: calendar) } == [false, true, true, false])
+        let instant = CalendarEvent(id: "b", title: "Call", start: date(12), end: date(12), isAllDay: false, color: nil)
+        #expect(instant.occurs(on: date(12), calendar: calendar) && !instant.occurs(on: date(11), calendar: calendar))
     }
 }
