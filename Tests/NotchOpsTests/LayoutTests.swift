@@ -16,7 +16,7 @@ import Testing
 
     @Test func customTabsSurviveARestart() {
         let layout = NotchLayout(defaults: defaults)
-        #expect(layout.visibleTabs.map(\.name) == ["Home", "Calendar", "Agents", "Alerts"])
+        #expect(layout.visibleTabs.map(\.name) == ["Home", "Calendar", "Tray", "Agents", "Alerts"])
         let tab = layout.addTab()
         layout.rename(tab.id, to: "Stores")
         layout.setSymbol(tab.id, to: "cart")
@@ -27,7 +27,7 @@ import Testing
 
         let reloaded = NotchLayout(defaults: defaults)
         #expect(reloaded.tabs == layout.tabs)
-        #expect(reloaded.visibleTabs.map(\.name) == ["Home", "Calendar", "Agents", "Stores"])
+        #expect(reloaded.visibleTabs.map(\.name) == ["Home", "Calendar", "Tray", "Agents", "Stores"])
         #expect(reloaded.tab(tab.id)?.widgets == [.todos, .aws])
         #expect(reloaded.showsAlertsTab == false)
     }
@@ -39,6 +39,7 @@ import Testing
         layout.remove(NotchTab.alertsId)
         layout.remove("home")
         layout.remove("calendar")
+        layout.remove("tray")
         #expect(layout.visibleTabs.map(\.id) == [NotchTab.agentsId, NotchTab.alertsId])
         layout.move(NotchTab.agentsId, by: -1)
         #expect(layout.tabs.first?.id == NotchTab.agentsId)
@@ -57,7 +58,7 @@ import Testing
         defaults.set(Data(saved.utf8), forKey: "layout.tabs")
         let layout = NotchLayout(defaults: defaults)
         #expect(layout.tab("home")?.widgets == [.system, .limits, .todos])
-        #expect(layout.tabs.map(\.id).prefix(2) == ["home", "calendar"])
+        #expect(layout.tabs.map(\.id).prefix(3) == ["home", "calendar", "tray"])
         layout.remove("calendar")
         layout.toggle(.limits, in: "home")
 
@@ -197,5 +198,17 @@ import Testing
         #expect([9, 10, 11, 12].map { trip.occurs(on: date($0), calendar: calendar) } == [false, true, true, false])
         let instant = CalendarEvent(id: "b", title: "Call", start: date(12), end: date(12), isAllDay: false, color: nil)
         #expect(instant.occurs(on: date(12), calendar: calendar) && !instant.occurs(on: date(11), calendar: calendar))
+    }
+
+    @Test func theTrayTabReachesSavedLayoutsOnce() {
+        let saved = #"[{"id":"home","name":"Mine","symbol":"star","isHidden":false,"widgets":["todos"]}]"#
+        defaults.set(Data(saved.utf8), forKey: "layout.tabs")
+        defaults.set(2, forKey: "layout.version")
+        let layout = NotchLayout(defaults: defaults)
+        #expect(layout.tab("home")?.widgets == [.todos])
+        #expect(layout.tab("calendar") == nil)
+        #expect(layout.trayTab == "tray")
+        layout.remove("tray")
+        #expect(NotchLayout(defaults: defaults).trayTab == nil)
     }
 }

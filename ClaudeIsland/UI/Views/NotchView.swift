@@ -8,6 +8,7 @@
 import AppKit
 import CoreGraphics
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Corner radius constants
 private let cornerRadiusInsets = (
@@ -21,6 +22,7 @@ struct NotchView: View {
     @StateObject private var activityCoordinator = NotchActivityCoordinator.shared
     @ObservedObject private var noticeCenter = NoticeCenter.shared
     @ObservedObject private var focusTimer = FocusTimer.shared
+    @State private var isFileOver = false
     @State private var previousNotices: Set<Notice> = []
     @State private var previousPendingIds: Set<String> = []
     @State private var previousWaitingForInputIds: Set<String> = []
@@ -194,6 +196,11 @@ struct NotchView: View {
                     .animation(.smooth, value: focusTimer.isRunning)
                     .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isBouncing)
                     .contentShape(Rectangle())
+                    .onDrop(of: viewModel.layout.trayTab == nil ? [] : [.fileURL], isTargeted: $isFileOver, perform: receiveFiles)
+                    .onChange(of: isFileOver) { _, isOver in
+                        TrayStore.shared.isTargeted = isOver
+                        if isOver { viewModel.openForFiles() }
+                    }
                     .onHover { hovering in
                         withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
                             isHovering = hovering
@@ -436,6 +443,16 @@ struct NotchView: View {
     }
 
     // MARK: - Event Handlers
+
+    private func receiveFiles(_ providers: [NSItemProvider]) -> Bool {
+        for provider in providers {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in TrayStore.shared.add([url]) }
+            }
+        }
+        return !providers.isEmpty
+    }
 
     private func handleProcessingChange() {
         if isAnyProcessing || hasPendingPermission {

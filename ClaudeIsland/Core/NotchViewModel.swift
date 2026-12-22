@@ -19,6 +19,7 @@ enum NotchOpenReason {
     case click
     case hover
     case notification
+    case drag
     case boot
     case unknown
 }
@@ -191,6 +192,17 @@ class NotchViewModel: ObservableObject {
         let inNotch = geometry.isPointInNotch(location)
         let inOpened = status == .opened && geometry.isPointInOpenedPanel(location, size: pointerSize)
 
+        if inNotch, status != .opened, events.isDraggingFiles {
+            openForFiles()
+            return
+        }
+        // Opened only to receive a file, so it leaves with the pointer
+        if status == .opened, openReason == .drag, !inNotch, !inOpened, NSEvent.pressedMouseButtons == 0 {
+            isHovering = false
+            notchClose()
+            return
+        }
+
         let newHovering = inNotch || inOpened
 
         // Only update if changed to prevent unnecessary re-renders
@@ -287,6 +299,15 @@ class NotchViewModel: ObservableObject {
             }
             contentType = .chat(chatSession)
         }
+    }
+
+    /// Shows the tray for a file being dragged. The tab the user chose stays
+    /// the one for the next opening.
+    func openForFiles() {
+        guard let tray = layout.trayTab else { return }
+        hoverTimer?.cancel()
+        if status != .opened { notchOpen(reason: .drag) }
+        contentType = .tab(tray)
     }
 
     func notchClose() {

@@ -9,7 +9,7 @@ import Combine
 import Foundation
 
 enum Widget: String, CaseIterable, Identifiable {
-    case aws, system, limits, timer, todos, calendar
+    case aws, system, limits, timer, todos, calendar, tray
 
     var id: String { rawValue }
 
@@ -21,6 +21,7 @@ enum Widget: String, CaseIterable, Identifiable {
         case .calendar: return "Calendar"
         case .timer: return "Timer"
         case .todos: return "To-dos"
+        case .tray: return "Tray"
         }
     }
 
@@ -31,6 +32,7 @@ enum Widget: String, CaseIterable, Identifiable {
         case .calendar: return 210
         case .timer: return 190
         case .todos: return 210
+        case .tray: return 260
         }
     }
 }
@@ -40,7 +42,7 @@ struct NotchTab: Identifiable, Equatable, Codable {
     static let alertsId = "alerts"
     static let symbols = [
         "house", "star", "calendar", "bolt", "timer", "checklist", "cloud", "server.rack",
-        "cart", "shippingbox", "chart.bar", "wrench.and.screwdriver",
+        "cart", "shippingbox", "tray", "chart.bar", "wrench.and.screwdriver",
     ]
 
     let id: String
@@ -98,13 +100,17 @@ final class NotchLayout: ObservableObject {
         var tabs = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([NotchTab].self, from: $0) }
             ?? [NotchTab(id: "home", name: "Home", symbol: "house", widgets: [.aws, .system, .timer, .todos])]
         // Widgets added after the first version reach saved layouts once
-        let isOutdated = defaults.integer(forKey: Self.versionKey) < 2
-        if isOutdated, let home = tabs.firstIndex(where: { $0.id == "home" }) {
+        let version = defaults.integer(forKey: Self.versionKey)
+        if version < 2, let home = tabs.firstIndex(where: { $0.id == "home" }) {
             if !tabs[home].widgets.contains(.limits) {
                 let place = tabs[home].widgets.firstIndex(of: .system).map { $0 + 1 } ?? tabs[home].widgets.endIndex
                 tabs[home].widgets.insert(.limits, at: place)
             }
             tabs.insert(NotchTab(id: "calendar", name: "Calendar", symbol: "calendar", widgets: [.calendar]), at: home + 1)
+        }
+        if version < 3 {
+            let place = tabs.firstIndex { $0.id == "calendar" }.map { $0 + 1 } ?? tabs.endIndex
+            tabs.insert(NotchTab(id: "tray", name: "Tray", symbol: "tray", widgets: [.tray]), at: place)
         }
         if !tabs.contains(where: { $0.id == NotchTab.agentsId }) {
             tabs.append(NotchTab(id: NotchTab.agentsId, name: "Agents", symbol: "sparkles"))
@@ -113,14 +119,17 @@ final class NotchLayout: ObservableObject {
             tabs.append(NotchTab(id: NotchTab.alertsId, name: "Alerts", symbol: "bell"))
         }
         self.tabs = tabs
-        if isOutdated {
-            defaults.set(2, forKey: Self.versionKey)
+        if version < 3 {
+            defaults.set(3, forKey: Self.versionKey)
             defaults.set(try? JSONEncoder().encode(tabs), forKey: Self.key)
         }
     }
 
     var visibleTabs: [NotchTab] { tabs.filter { !$0.isHidden } }
     var showsAlertsTab: Bool { visibleTabs.contains { $0.id == NotchTab.alertsId } }
+
+    /// Where dropped files go; nil when no visible tab has the tray
+    var trayTab: String? { visibleTabs.first { $0.isBoard && $0.widgets.contains(.tray) }?.id }
 
     func tab(_ id: String) -> NotchTab? { tabs.first { $0.id == id } }
 

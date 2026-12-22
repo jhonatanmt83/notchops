@@ -71,8 +71,8 @@ class NotchWindowController: NSWindowController {
                 case .opened:
                     // Accept mouse events when opened so buttons work
                     notchWindow?.ignoresMouseEvents = false
-                    // Don't steal focus when opened by notification (task finished)
-                    if viewModel?.openReason != .notification {
+                    // Don't steal focus when opened by notification (task finished) or in the middle of a drag
+                    if viewModel?.openReason != .notification, viewModel?.openReason != .drag {
                         NSApp.activate(ignoringOtherApps: false)
                         notchWindow?.makeKey()
                     }

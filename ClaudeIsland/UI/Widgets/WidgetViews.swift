@@ -45,11 +45,12 @@ struct BoardView: View {
         case .calendar: CalendarWidget()
         case .timer: TimerWidget()
         case .todos: TodoWidget()
+        case .tray: TrayWidget()
         }
     }
 }
 
-private struct WidgetTitle: View {
+struct WidgetTitle: View {
     let text: String
     var detail: String? = nil
 
