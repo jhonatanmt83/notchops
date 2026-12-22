@@ -62,4 +62,18 @@ import Testing
             #expect(mode == 0o600)
         }
     }
+
+    @Test func emptySettingsCountAsMissing() throws {
+        try Data().write(to: settings)
+        HookInstaller.updateSettings(at: settings)
+        #expect(try commands().isEmpty == false)
+    }
+
+    @Test func failedWriteIsReported() throws {
+        try "{}".write(to: settings, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+        #expect(HookInstaller.writeSettings(["a": 1], to: settings) == false)
+        #expect(HookInstaller.readSettings(at: settings)?.isEmpty == true)
+    }
 }

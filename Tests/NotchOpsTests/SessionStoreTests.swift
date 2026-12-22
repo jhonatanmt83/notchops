@@ -118,4 +118,25 @@ private func event(
         await send(event("PostToolUse", "processing", session: id, agent: "a1", toolUseId: "t1"))
         #expect(await phase == .processing)
     }
+
+    /// A click meant for one request must never answer the one that replaced it.
+    @Test func answersOnlyReachTheRequestThatWasShown() async {
+        await send(
+            event("PermissionRequest", "waiting_for_approval", session: id, tool: "Bash", toolUseId: "seen"),
+            event("PostToolUse", "processing", session: id, toolUseId: "seen"),
+            event("PermissionRequest", "waiting_for_approval", session: id, tool: "Bash", toolUseId: "newer")
+        )
+        #expect(await store.isWaiting(sessionId: id, toolUseId: "newer"))
+        #expect(await store.isWaiting(sessionId: id, toolUseId: "seen") == false)
+    }
+
+    @Test func requestWithLocalIdReturnsAfterAnother() async {
+        let local = HookSocketServer.localIdPrefix + "1"
+        await send(
+            event("PermissionRequest", "waiting_for_approval", session: id, tool: "Edit", toolUseId: local),
+            event("PermissionRequest", "waiting_for_approval", session: id, tool: "Bash", toolUseId: "t2")
+        )
+        await store.process(.permissionApproved(sessionId: id, toolUseId: "t2"))
+        #expect(await store.session(for: id)?.activePermission?.toolUseId == local)
+    }
 }

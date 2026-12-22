@@ -28,6 +28,8 @@ struct HookInstaller {
             )
         }
 
+        // Never register a hook whose script is missing (for example under `swift run`)
+        guard FileManager.default.fileExists(atPath: pythonScript.path) else { return }
         updateSettings(at: ClaudePaths.settingsFile)
     }
 
@@ -97,20 +99,23 @@ struct HookInstaller {
     static func readSettings(at url: URL) -> [String: Any]? {
         guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         guard let data = try? Data(contentsOf: url) else { return nil }
+        guard !data.isEmpty else { return [:] }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     /// Writes only when something changed, keeps a backup of the previous file,
     /// and follows symlinks so a dotfiles-managed settings.json stays linked.
-    static func writeSettings(_ json: [String: Any], to url: URL) {
+    /// Returns whether the file now holds `json`.
+    @discardableResult
+    static func writeSettings(_ json: [String: Any], to url: URL) -> Bool {
         let target = linkTarget(of: url)
         if let current = readSettings(at: target), NSDictionary(dictionary: current).isEqual(to: json) {
-            return
+            return true
         }
         guard let data = try? JSONSerialization.data(
             withJSONObject: json,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        ) else { return }
+        ) else { return false }
 
         let manager = FileManager.default
         let mode = (try? manager.attributesOfItem(atPath: target.path))?[.posixPermissions] ?? 0o600
@@ -118,10 +123,11 @@ struct HookInstaller {
             // Settings can hold secrets, so the copy is private from the start.
             let backup = target.appendingPathExtension("notchops-backup").path
             try? manager.removeItem(atPath: backup)
-            guard manager.createFile(atPath: backup, contents: previous, attributes: [.posixPermissions: 0o600]) else { return }
+            guard manager.createFile(atPath: backup, contents: previous, attributes: [.posixPermissions: 0o600]) else { return false }
         }
-        guard (try? data.write(to: target, options: .atomic)) != nil else { return }
+        guard (try? data.write(to: target, options: .atomic)) != nil else { return false }
         try? manager.setAttributes([.posixPermissions: mode], ofItemAtPath: target.path)
+        return true
     }
 
     /// Where a symlink points, even when the target does not exist yet.
@@ -286,8 +292,10 @@ struct HookInstaller {
         // Keep the script while settings may still point to it: a missing hook file
         // exits with code 2, which Claude Code treats as a block.
         guard var json = readSettings(at: settings) else { return }
-        defer { try? FileManager.default.removeItem(at: pythonScript) }
-        guard var hooks = json["hooks"] as? [String: Any] else { return }
+        guard var hooks = json["hooks"] as? [String: Any] else {
+            try? FileManager.default.removeItem(at: pythonScript)
+            return
+        }
 
         for (event, value) in hooks {
             if var entries = value as? [[String: Any]] {
@@ -307,7 +315,8 @@ struct HookInstaller {
             json["hooks"] = hooks
         }
 
-        writeSettings(json, to: settings)
+        guard writeSettings(json, to: settings) else { return }
+        try? FileManager.default.removeItem(at: pythonScript)
     }
 
     private static func detectPython() -> String {

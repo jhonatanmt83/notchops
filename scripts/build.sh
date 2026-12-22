@@ -85,5 +85,3 @@ fi
 echo ""
 echo "=== Build Complete ==="
 echo "App exported to: $EXPORT_PATH/NotchOps.app"
-echo ""
-echo "Next: Run ./scripts/create-release.sh to notarize and create DMG"

@@ -40,9 +40,9 @@ def run(payload, reply=None, serve=True):
             server.close()
         result = subprocess.run([sys.executable, HOOK], input=json.dumps(payload), text=True, timeout=10,
                                 capture_output=True, env={**os.environ, "NOTCHOPS_SOCKET": path})
-        server.close()
-        if received or not serve:
-            thread.join(1) if serve else None
+        if serve:
+            thread.join(6)
+            server.close()
         assert result.returncode == 0, result.stderr
         output = json.loads(result.stdout)["hookSpecificOutput"]["decision"] if result.stdout else None
         return (received[0] if received else None), output
@@ -75,6 +75,10 @@ class HookTests(unittest.TestCase):
         state, decision = run(request("Edit", suggestions=[mode]), {"decision": "allow", "always": True})
         self.assertEqual(state["always_label"], "all edits this session")
         self.assertEqual(decision["updatedPermissions"], [mode])
+
+    def test_persistent_accept_edits_is_not_offered(self):
+        mode = {"type": "setMode", "mode": "acceptEdits", "destination": "userSettings"}
+        self.assertIsNone(run(request("Edit", suggestions=[mode]), {"decision": "allow"})[0]["always_label"])
 
     def test_directory_and_accept_edits_are_applied_together(self):
         both = [{"type": "addDirectories", "directories": ["/work"], "destination": "session"},

@@ -92,7 +92,8 @@ def always_updates(suggestions):
         if isinstance(s, dict) and (
             (s.get("type") == "addRules" and s.get("behavior") == "allow" and s.get("rules"))
             or (s.get("type") == "addDirectories" and s.get("directories"))
-            or (s.get("type") == "setMode" and s.get("mode") == "acceptEdits")
+            or (s.get("type") == "setMode" and s.get("mode") == "acceptEdits"
+                and s.get("destination") == "session")
         )
     ]
 
