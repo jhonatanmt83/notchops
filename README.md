@@ -22,7 +22,7 @@ No analytics and no automatic updates.
 
 ## Tabs and widgets
 
-The opened notch has a tab bar. Home, Agents and Alerts come first, and **Menu > Customize tabs** lets you add your own, choose their name, icon and widgets, change their order, or hide them. Agents always stays visible, because approvals and questions are answered there.
+The opened notch has a tab bar. Home, Agents and Alerts come first, and **Menu > Customize tabs** lets you add your own, choose their name, icon and widgets, change their order, or hide them. Agents lists the last steps of every session that is working, and always stays visible, because approvals and questions are answered there.
 
 Widgets: AWS session, CPU and RAM, Claude limits, focus timer, to-dos, and calendar.
 

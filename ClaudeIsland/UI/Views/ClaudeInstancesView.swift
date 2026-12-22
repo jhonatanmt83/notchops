@@ -87,6 +87,9 @@ struct ClaudeInstancesView: View {
                         onReject: { rejectSession(session) }
                     )
                     .id(session.stableId)
+                    if session.phase.isActive || session.phase.isWaitingForApproval {
+                        StepList(steps: AgentStep.latest(in: session.chatItems, limit: 4))
+                    }
                 }
             }
             .padding(.vertical, 4)
@@ -369,6 +372,63 @@ struct InstanceRow: View {
         }
     }
 
+}
+
+// MARK: - Steps
+
+/// What the agent did last in this turn, and what it is doing now
+struct StepList: View {
+    let steps: [AgentStep]
+
+    var body: some View {
+        if !steps.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(steps) { StepRow(step: $0) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 32)
+            .padding(.trailing, 14)
+            .padding(.bottom, 8)
+        }
+    }
+}
+
+private struct StepRow: View {
+    let step: AgentStep
+
+    private var isCurrent: Bool { step.status == .running || step.status == .waitingForApproval }
+
+    private var mark: (symbol: String, color: Color) {
+        switch step.status {
+        case .success: return ("checkmark", TerminalColors.prompt)
+        case .running: return ("play.fill", TerminalColors.prompt)
+        case .waitingForApproval: return ("hand.raised.fill", TerminalColors.amber)
+        case .error, .interrupted: return ("xmark", TerminalColors.red)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: mark.symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(mark.color)
+                .frame(width: 12)
+                .accessibilityLabel(step.status.description)
+            Text(step.title)
+                .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
+                .foregroundColor(.white.opacity(isCurrent ? 0.95 : 0.55))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if step.added + step.removed > 0 {
+                HStack(spacing: 4) {
+                    Text("+\(step.added)").foregroundColor(TerminalColors.green)
+                    Text("-\(step.removed)").foregroundColor(TerminalColors.red)
+                }
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .fixedSize()
+            }
+        }
+    }
 }
 
 // MARK: - Inline Approval Buttons
