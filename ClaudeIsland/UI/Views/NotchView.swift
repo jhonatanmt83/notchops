@@ -19,6 +19,8 @@ struct NotchView: View {
     @ObservedObject var viewModel: NotchViewModel
     @StateObject private var sessionMonitor = ClaudeSessionMonitor()
     @StateObject private var activityCoordinator = NotchActivityCoordinator.shared
+    @ObservedObject private var noticeCenter = NoticeCenter.shared
+    @State private var previousNotices: Set<Notice> = []
     @State private var previousPendingIds: Set<String> = []
     @State private var previousWaitingForInputIds: Set<String> = []
     @State private var waitingForInputTimestamps: [String: Date] = [:]  // sessionId -> when it entered waitingForInput
@@ -53,6 +55,13 @@ struct NotchView: View {
         }
     }
 
+    private var hasNotices: Bool { !noticeCenter.notices.isEmpty }
+
+    /// Width of the icons next to the crab while closed
+    private var indicatorsWidth: CGFloat {
+        (hasPendingPermission ? 18 : 0) + (hasNotices ? 18 : 0)
+    }
+
     // MARK: - Sizing
 
     private var closedNotchSize: CGSize {
@@ -64,28 +73,20 @@ struct NotchView: View {
 
     /// Extra width for expanding activities (like Dynamic Island)
     private var expansionWidth: CGFloat {
-        // Permission indicator adds width on left side only
-        let permissionIndicatorWidth: CGFloat = hasPendingPermission ? 18 : 0
-
         // Expand for processing activity
         if activityCoordinator.expandingActivity.show {
             switch activityCoordinator.expandingActivity.type {
             case .claude:
                 let baseWidth = 2 * max(0, closedNotchSize.height - 12) + 20
-                return baseWidth + permissionIndicatorWidth
+                return baseWidth + indicatorsWidth
             case .none:
                 break
             }
         }
 
         // Expand for pending permissions (left indicator) or waiting for input (checkmark on right)
-        if hasPendingPermission {
-            return 2 * max(0, closedNotchSize.height - 12) + 20 + permissionIndicatorWidth
-        }
-
-        // Waiting for input just shows checkmark on right, no extra left indicator
-        if hasWaitingForInput {
-            return 2 * max(0, closedNotchSize.height - 12) + 20
+        if hasPendingPermission || hasWaitingForInput || hasNotices {
+            return 2 * max(0, closedNotchSize.height - 12) + 20 + indicatorsWidth
         }
 
         return 0
@@ -170,6 +171,7 @@ struct NotchView: View {
                     .animation(.smooth, value: activityCoordinator.expandingActivity)
                     .animation(.smooth, value: hasPendingPermission)
                     .animation(.smooth, value: hasWaitingForInput)
+                    .animation(.smooth, value: hasNotices)
                     .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isBouncing)
                     .contentShape(Rectangle())
                     .onHover { hovering in
@@ -189,6 +191,9 @@ struct NotchView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             sessionMonitor.startMonitoring()
+            // Notices already there were announced before
+            previousNotices = Set(noticeCenter.notices)
+            if hasNotices { isVisible = true }
             // On non-notched devices, keep visible so users have a target to interact with
             if !viewModel.hasPhysicalNotch {
                 isVisible = true
@@ -196,6 +201,9 @@ struct NotchView: View {
         }
         .onChange(of: viewModel.status) { oldStatus, newStatus in
             handleStatusChange(from: oldStatus, to: newStatus)
+        }
+        .onChange(of: noticeCenter.notices) { _, notices in
+            handleNoticesChange(notices)
         }
         .onChange(of: sessionMonitor.pendingInstances) { _, sessions in
             handlePendingSessionsChange(sessions)
@@ -214,7 +222,7 @@ struct NotchView: View {
 
     /// Whether to show the expanded closed state (processing, pending permission, or waiting for input)
     private var showClosedActivity: Bool {
-        isProcessing || hasPendingPermission || hasWaitingForInput
+        isProcessing || hasPendingPermission || hasWaitingForInput || hasNotices
     }
 
     @ViewBuilder
@@ -256,8 +264,17 @@ struct NotchView: View {
                         PermissionIndicatorIcon(size: 14, color: Color(red: 0.85, green: 0.47, blue: 0.34))
                             .matchedGeometryEffect(id: "status-indicator", in: activityNamespace, isSource: showClosedActivity)
                     }
+
+                    // Notices are sorted by level, so the first one is the most serious
+                    if let notice = noticeCenter.notices.first {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(notice.level.color)
+                            .frame(width: 14)
+                            .accessibilityLabel("\(noticeCenter.notices.count) notices")
+                    }
                 }
-                .frame(width: viewModel.status == .opened ? nil : sideWidth + (hasPendingPermission ? 18 : 0))
+                .frame(width: viewModel.status == .opened ? nil : sideWidth + indicatorsWidth)
                 .padding(.leading, viewModel.status == .opened ? 8 : 0)
             }
 
@@ -290,6 +307,9 @@ struct NotchView: View {
                         .matchedGeometryEffect(id: "spinner", in: activityNamespace, isSource: showClosedActivity)
                         .frame(width: viewModel.status == .opened ? 20 : sideWidth)
                         .padding(.trailing, viewModel.status == .opened ? 0 : 4)
+                } else if viewModel.status != .opened {
+                    // Only notices: keep both sides balanced around the notch
+                    Color.clear.frame(width: sideWidth + 4)
                 }
             }
         }
@@ -311,6 +331,11 @@ struct NotchView: View {
                 ClaudeCrabIcon(size: 14)
                     .matchedGeometryEffect(id: "crab", in: activityNamespace, isSource: !showClosedActivity)
                     .padding(.leading, 8)
+            }
+
+            if let session = noticeCenter.aws {
+                AwsLabel(session: session, now: noticeCenter.now)
+                    .padding(.leading, showClosedActivity ? 12 : 0)
             }
 
             Spacer()
@@ -371,7 +396,7 @@ struct NotchView: View {
             // Show claude activity when processing or waiting for permission
             activityCoordinator.showActivity(type: .claude)
             isVisible = true
-        } else if hasWaitingForInput {
+        } else if hasWaitingForInput || hasNotices {
             // Keep visible for waiting-for-input but hide the processing spinner
             activityCoordinator.hideActivity()
             isVisible = true
@@ -383,7 +408,7 @@ struct NotchView: View {
             // Don't hide on non-notched devices - users need a visible target
             if viewModel.status == .closed && viewModel.hasPhysicalNotch {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    if !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && viewModel.status == .closed {
+                    if !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !hasNotices && viewModel.status == .closed {
                         isVisible = false
                     }
                 }
@@ -403,11 +428,24 @@ struct NotchView: View {
             // Don't hide on non-notched devices - users need a visible target
             guard viewModel.hasPhysicalNotch else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                if viewModel.status == .closed && !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !activityCoordinator.expandingActivity.show {
+                if viewModel.status == .closed && !isAnyProcessing && !hasPendingPermission && !hasWaitingForInput && !hasNotices && !activityCoordinator.expandingActivity.show {
                     isVisible = false
                 }
             }
         }
+    }
+
+    private func handleNoticesChange(_ notices: [Notice]) {
+        let current = Set(notices)
+        if !current.subtracting(previousNotices).isEmpty {
+            if let soundName = AppSettings.notificationSound.soundName {
+                NSSound(named: soundName)?.play()
+            }
+            isBouncing = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { isBouncing = false }
+        }
+        previousNotices = current
+        handleProcessingChange()
     }
 
     private func handlePendingSessionsChange(_ sessions: [SessionState]) {

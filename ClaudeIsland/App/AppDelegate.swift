@@ -25,6 +25,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         HookInstaller.installIfNeeded()
         NSApplication.shared.setActivationPolicy(.accessory)
 
+        NoticeCenter.shared.start()
+
         windowManager = WindowManager()
         _ = windowManager?.setupNotchWindow()
 

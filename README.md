@@ -20,6 +20,29 @@ No analytics and no automatic updates.
 - Claude Code
 - Python 3
 
+## Notices
+
+Any local script can show an alert in the notch by writing a JSON file to `~/.notchops/notices/`:
+
+```sh
+cat > ~/.notchops/notices/backup.tmp <<'JSON'
+{
+  "title": "Backup failed",
+  "message": "The disk is full",
+  "level": "error",
+  "url": "https://example.com/logs",
+  "expires_at": "2030-01-01T12:00:00Z"
+}
+JSON
+mv ~/.notchops/notices/backup.tmp ~/.notchops/notices/backup.json
+```
+
+Only `title` is required. `level` is `info`, `warning` or `error`. Writing to a temporary name first keeps a half-written file from being read. Reuse the same file name to update an alert, and delete the file to clear it. Dismissing an alert in the notch deletes its file. Files over 64 KB are ignored, and only `http` and `https` links open.
+
+## AWS session
+
+After `aws sso login`, the opened notch shows how long the session lasts and warns 15 minutes before it ends. NotchOps reads the expiry dates that the AWS CLI caches under `~/.aws`. It does not keep, log or send the credentials stored next to them. With several SSO accounts, it shows the one that ends last.
+
 ## Build
 
 The Command Line Tools with a macOS 26 SDK are enough. Xcode is optional.
