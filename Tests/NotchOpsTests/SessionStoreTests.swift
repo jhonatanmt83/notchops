@@ -139,4 +139,20 @@ private func event(
         await store.process(.permissionApproved(sessionId: id, toolUseId: "t2"))
         #expect(await store.session(for: id)?.activePermission?.toolUseId == local)
     }
+
+    /// The lost connection is noticed up to a second later, maybe after the result.
+    @Test func lateDisconnectKeepsTheResult() async {
+        await send(
+            event("PreToolUse", "running_tool", session: id, tool: "Bash", toolUseId: "t1"),
+            event("PermissionRequest", "waiting_for_approval", session: id, tool: "Bash", toolUseId: "t1"),
+            event("PostToolUse", "processing", session: id, tool: "Bash", toolUseId: "t1")
+        )
+        await store.process(.permissionSocketFailed(sessionId: id, toolUseId: "t1"))
+        let item = await store.session(for: id)?.chatItems.first { $0.id == "t1" }
+        guard case .toolCall(let tool) = item?.type else {
+            Issue.record("The tool is missing")
+            return
+        }
+        #expect(tool.status == .success)
+    }
 }

@@ -77,7 +77,7 @@ scripts/test.sh
 
 ### Install
 
-`scripts/install.sh` builds the app, copies it to `/Applications`, opens it and turns on **Launch at Login**. Run it again to update.
+`scripts/install.sh` builds the app, copies it to `/Applications`, opens it and turns on **Launch at Login**. Run it again to update; updates keep your Launch at Login choice.
 
 ## How it works
 

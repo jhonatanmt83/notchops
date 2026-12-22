@@ -544,7 +544,12 @@ actor SessionStore {
 
         // The hook is gone, so the request was answered in the terminal. Later
         // events tell the result; the transcript check covers an interruption.
-        if session.pendingRequests[toolUseId]?.toolUseId.hasPrefix(HookSocketServer.localIdPrefix) != true {
+        // The result may already be here, and it stays.
+        let stillWaiting = session.chatItems.contains {
+            guard $0.id == toolUseId, case .toolCall(let tool) = $0.type else { return false }
+            return tool.status == .waitingForApproval
+        }
+        if stillWaiting {
             updateToolStatus(in: &session, toolId: toolUseId, status: .running)
         }
         session.pendingRequests.removeValue(forKey: toolUseId)
