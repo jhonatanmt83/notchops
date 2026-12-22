@@ -1,0 +1,15 @@
+NotchOps
+Copyright 2026 Jhonatan
+
+Based on Vibe Notch (previously Claude Island) by Farouq Aldori
+https://github.com/farouqaldori/vibe-notch
+Licensed under the Apache License 2.0 (see LICENSE.md).
+
+Main changes from Vibe Notch v1.3.2:
+- Renamed; own bundle identifier, hook script and socket
+- Removed Mixpanel analytics and the Sparkle updater
+- Session status is corrected from the transcript; hook events are applied in order
+- "Always" approvals and answers to questions from the notch
+- Hook installation never overwrites settings it cannot read
+- Builds and tests with the Command Line Tools alone
+The full list of changed files is in the git history after commit 10f1d24.

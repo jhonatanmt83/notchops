@@ -75,6 +75,7 @@ struct ClaudeInstancesView: View {
                         onChat: { openChat(session) },
                         onArchive: { archiveSession(session) },
                         onApprove: { approveSession(session) },
+                        onAlways: { sessionMonitor.approvePermission(sessionId: session.sessionId, always: true) },
                         onReject: { rejectSession(session) }
                     )
                     .id(session.stableId)
@@ -124,6 +125,7 @@ struct InstanceRow: View {
     let onChat: () -> Void
     let onArchive: () -> Void
     let onApprove: () -> Void
+    let onAlways: () -> Void
     let onReject: () -> Void
 
     @State private var isHovered = false
@@ -279,7 +281,9 @@ struct InstanceRow: View {
             } else if isWaitingForApproval {
                 InlineApprovalButtons(
                     onChat: onChat,
+                    alwaysLabel: session.activePermission?.alwaysLabel,
                     onApprove: onApprove,
+                    onAlways: onAlways,
                     onReject: onReject
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -360,7 +364,9 @@ struct InstanceRow: View {
 /// Compact inline approval buttons with staggered animation
 struct InlineApprovalButtons: View {
     let onChat: () -> Void
+    let alwaysLabel: String?
     let onApprove: () -> Void
+    let onAlways: () -> Void
     let onReject: () -> Void
 
     @State private var showChatButton = false
@@ -390,6 +396,11 @@ struct InlineApprovalButtons: View {
             .buttonStyle(.plain)
             .opacity(showDenyButton ? 1 : 0)
             .scaleEffect(showDenyButton ? 1 : 0.8)
+
+            if let alwaysLabel {
+                AlwaysButton(label: alwaysLabel, fontSize: 11, action: onAlways)
+                    .opacity(showAllowButton ? 1 : 0)
+            }
 
             Button {
                 onApprove()

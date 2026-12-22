@@ -25,6 +25,12 @@ struct HookEvent: Codable, Sendable {
     let toolUseId: String?
     let notificationType: String?
     let message: String?
+    /// Set when the hook fired inside a subagent
+    let agentId: String?
+    /// Exact transcript location, as reported by Claude Code
+    let transcriptPath: String?
+    /// What the "Always" button would allow, when Claude Code suggested a rule
+    let alwaysLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
@@ -33,10 +39,13 @@ struct HookEvent: Codable, Sendable {
         case toolUseId = "tool_use_id"
         case notificationType = "notification_type"
         case message
+        case agentId = "agent_id"
+        case transcriptPath = "transcript_path"
+        case alwaysLabel = "always_label"
     }
 
     /// Create a copy with updated toolUseId
-    init(sessionId: String, cwd: String, event: String, status: String, pid: Int?, tty: String?, tool: String?, toolInput: [String: AnyCodable]?, toolUseId: String?, notificationType: String?, message: String?) {
+    init(sessionId: String, cwd: String, event: String, status: String, pid: Int?, tty: String?, tool: String?, toolInput: [String: AnyCodable]?, toolUseId: String?, notificationType: String?, message: String?, agentId: String? = nil, transcriptPath: String? = nil, alwaysLabel: String? = nil) {
         self.sessionId = sessionId
         self.cwd = cwd
         self.event = event
@@ -48,6 +57,9 @@ struct HookEvent: Codable, Sendable {
         self.toolUseId = toolUseId
         self.notificationType = notificationType
         self.message = message
+        self.agentId = agentId
+        self.transcriptPath = transcriptPath
+        self.alwaysLabel = alwaysLabel
     }
 
     var sessionPhase: SessionPhase {
@@ -86,6 +98,10 @@ struct HookEvent: Codable, Sendable {
 struct HookResponse: Codable {
     let decision: String // "allow", "deny", or "ask"
     let reason: String?
+    /// Also apply the rule Claude Code suggested
+    var always: Bool? = nil
+    /// Question text -> chosen answer, for AskUserQuestion
+    var answers: [String: String]? = nil
 }
 
 /// Pending permission request waiting for user decision
@@ -107,7 +123,9 @@ typealias PermissionFailureHandler = @Sendable (_ sessionId: String, _ toolUseId
 /// Uses GCD DispatchSource for non-blocking I/O
 class HookSocketServer {
     static let shared = HookSocketServer()
-    static let socketPath = "/tmp/claude-island.sock"
+    /// Own path so NotchOps never competes with Vibe Notch. NOTCHOPS_SOCKET
+    /// overrides it (used by isolated test runs).
+    static let socketPath = Foundation.ProcessInfo.processInfo.environment["NOTCHOPS_SOCKET"] ?? "/tmp/notchops.sock"
 
     private var serverSocket: Int32 = -1
     private var acceptSource: DispatchSourceRead?
@@ -213,9 +231,9 @@ class HookSocketServer {
     }
 
     /// Respond to a pending permission request by toolUseId
-    func respondToPermission(toolUseId: String, decision: String, reason: String? = nil) {
+    func respondToPermission(toolUseId: String, response: HookResponse) {
         queue.async { [weak self] in
-            self?.sendPermissionResponse(toolUseId: toolUseId, decision: decision, reason: reason)
+            self?.sendPermissionResponse(toolUseId: toolUseId, response: response)
         }
     }
 
@@ -447,7 +465,10 @@ class HookSocketServer {
                 toolInput: event.toolInput,
                 toolUseId: toolUseId,  // Use resolved toolUseId
                 notificationType: event.notificationType,
-                message: event.message
+                message: event.message,
+                agentId: event.agentId,
+                transcriptPath: event.transcriptPath,
+                alwaysLabel: event.alwaysLabel
             )
 
             let pending = PendingPermission(
@@ -470,7 +491,7 @@ class HookSocketServer {
         eventHandler?(event)
     }
 
-    private func sendPermissionResponse(toolUseId: String, decision: String, reason: String?) {
+    private func sendPermissionResponse(toolUseId: String, response: HookResponse) {
         permissionsLock.lock()
         guard let pending = pendingPermissions.removeValue(forKey: toolUseId) else {
             permissionsLock.unlock()
@@ -479,14 +500,13 @@ class HookSocketServer {
         }
         permissionsLock.unlock()
 
-        let response = HookResponse(decision: decision, reason: reason)
         guard let data = try? JSONEncoder().encode(response) else {
             close(pending.clientSocket)
             return
         }
 
         let age = Date().timeIntervalSince(pending.receivedAt)
-        logger.info("Sending response: \(decision, privacy: .public) for \(pending.sessionId.prefix(8), privacy: .public) tool:\(toolUseId.prefix(12), privacy: .public) (age: \(String(format: "%.1f", age), privacy: .public)s)")
+        logger.info("Sending response: \(response.decision, privacy: .public) for \(pending.sessionId.prefix(8), privacy: .public) tool:\(toolUseId.prefix(12), privacy: .public) (age: \(String(format: "%.1f", age), privacy: .public)s)")
 
         data.withUnsafeBytes { bytes in
             guard let baseAddress = bytes.baseAddress else {

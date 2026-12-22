@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Claude Island Hook
-- Sends session state to ClaudeIsland.app via Unix socket
+NotchOps hook (based on the Vibe Notch hook)
+- Sends session state to NotchOps.app via Unix socket
 - For PermissionRequest: waits for user decision from the app
 """
 import json
@@ -9,8 +9,8 @@ import os
 import socket
 import sys
 
-SOCKET_PATH = "/tmp/claude-island.sock"
-TIMEOUT_SECONDS = 300  # 5 minutes for permission decisions
+SOCKET_PATH = os.environ.get("NOTCHOPS_SOCKET", "/tmp/notchops.sock")
+TIMEOUT_SECONDS = 2  # connect and send; a permission decision waits without limit
 
 
 def get_tty():
@@ -59,16 +59,68 @@ def send_event(state):
 
         # For permission requests, wait for response
         if state.get("status") == "waiting_for_approval":
-            response = sock.recv(4096)
+            # The hook timeout in settings.json bounds this wait. If the app quits,
+            # the socket closes and Claude Code keeps its own dialog.
+            sock.settimeout(None)
+            chunks = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
             sock.close()
-            if response:
-                return json.loads(response.decode())
+            if chunks:
+                return json.loads(b"".join(chunks).decode())
         else:
             sock.close()
 
         return None
     except (socket.error, OSError, json.JSONDecodeError):
         return None
+
+
+def always_updates(suggestions):
+    """Permission updates the "Always" button applies.
+
+    Only what Claude Code itself suggested: allow rules, directories, and
+    accepting edits for this session. They come as one set, so they are applied
+    together. Broader modes (auto, dontAsk, bypassPermissions) are never applied
+    from the notch.
+    """
+    return [
+        s for s in suggestions or []
+        if isinstance(s, dict) and (
+            (s.get("type") == "addRules" and s.get("behavior") == "allow" and s.get("rules"))
+            or (s.get("type") == "addDirectories" and s.get("directories"))
+            or (s.get("type") == "setMode" and s.get("mode") == "acceptEdits")
+        )
+    ]
+
+
+def always_label(updates):
+    """Describe exactly what "Always" would allow, for the button."""
+    parts = []
+    for update in updates:
+        if update["type"] == "addRules":
+            for rule in update["rules"]:
+                content = rule.get("ruleContent")
+                name = rule.get("toolName", "")
+                parts.append(f"{name}({content})" if content else name)
+        elif update["type"] == "addDirectories":
+            parts.extend(update["directories"])
+        else:
+            parts.append("all edits this session")
+    return ", ".join(parts) or None
+
+
+def allow_decision(response, tool_input, updates):
+    decision = {"behavior": "allow"}
+    if response.get("always") and updates:
+        decision["updatedPermissions"] = updates
+    if response.get("answers"):
+        # updatedInput replaces the whole input, so keep the original questions
+        decision["updatedInput"] = {**tool_input, "answers": response["answers"]}
+    return decision
 
 
 def main():
@@ -93,6 +145,8 @@ def main():
         "event": event,
         "pid": claude_pid,
         "tty": tty,
+        "agent_id": data.get("agent_id"),
+        "transcript_path": data.get("transcript_path"),
     }
 
     # Map events to status
@@ -142,6 +196,8 @@ def main():
         state["tool"] = data.get("tool_name")
         state["tool_input"] = tool_input
         # tool_use_id lookup handled by Swift-side cache from PreToolUse
+        updates = always_updates(data.get("permission_suggestions"))
+        state["always_label"] = always_label(updates)
 
         # Send to app and wait for decision
         response = send_event(state)
@@ -155,7 +211,7 @@ def main():
                 output = {
                     "hookSpecificOutput": {
                         "hookEventName": "PermissionRequest",
-                        "decision": {"behavior": "allow"},
+                        "decision": allow_decision(response, tool_input, updates),
                     }
                 }
                 print(json.dumps(output))
@@ -168,7 +224,7 @@ def main():
                         "hookEventName": "PermissionRequest",
                         "decision": {
                             "behavior": "deny",
-                            "message": reason or "Denied by user via ClaudeIsland",
+                            "message": reason or "Denied by user via NotchOps",
                         },
                     }
                 }
@@ -208,6 +264,9 @@ def main():
         state["status"] = "processing"
 
     elif event == "SessionStart":
+        # Compaction restarts the session mid-turn; PostCompact reports that phase
+        if data.get("source") == "compact":
+            sys.exit(0)
         # New session starts waiting for user input
         state["status"] = "waiting_for_input"
 
@@ -219,8 +278,10 @@ def main():
         state["status"] = "compacting"
 
     elif event == "PostCompact":
-        # Compaction finished — return to processing so UI exits .compacting phase
-        state["status"] = "processing"
+        # Automatic compaction continues the turn. After a manual /compact no Stop
+        # follows, so reporting "processing" would leave the notch stuck.
+        manual = data.get("trigger") == "manual"
+        state["status"] = "waiting_for_input" if manual else "processing"
 
     else:
         state["status"] = "unknown"

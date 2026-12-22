@@ -36,11 +36,18 @@ class ClaudeSessionMonitor: ObservableObject {
             await SessionStore.shared.startPeriodicStatusCheck()
         }
 
+        // One consumer keeps hook events in arrival order. A Task per event gives
+        // no ordering guarantee, so a Stop could be applied before an older event.
+        let (events, continuation) = AsyncStream.makeStream(of: HookEvent.self)
+        Task {
+            for await event in events {
+                await SessionStore.shared.process(.hookReceived(event))
+            }
+        }
+
         HookSocketServer.shared.start(
             onEvent: { event in
-                Task {
-                    await SessionStore.shared.process(.hookReceived(event))
-                }
+                continuation.yield(event)
 
                 if event.sessionPhase == .processing {
                     Task { @MainActor in
@@ -84,7 +91,10 @@ class ClaudeSessionMonitor: ObservableObject {
 
     // MARK: - Permission Handling
 
-    func approvePermission(sessionId: String) {
+    /// - Parameters:
+    ///   - always: also apply the rule Claude Code suggested for this request
+    ///   - answers: question text -> answer, when the request is AskUserQuestion
+    func approvePermission(sessionId: String, always: Bool = false, answers: [String: String]? = nil) {
         Task {
             guard let session = await SessionStore.shared.session(for: sessionId),
                   let permission = session.activePermission else {
@@ -93,7 +103,9 @@ class ClaudeSessionMonitor: ObservableObject {
 
             HookSocketServer.shared.respondToPermission(
                 toolUseId: permission.toolUseId,
-                decision: "allow"
+                response: HookResponse(
+                    decision: "allow", reason: nil, always: always ? true : nil, answers: answers
+                )
             )
 
             await SessionStore.shared.process(
@@ -111,8 +123,7 @@ class ClaudeSessionMonitor: ObservableObject {
 
             HookSocketServer.shared.respondToPermission(
                 toolUseId: permission.toolUseId,
-                decision: "deny",
-                reason: reason
+                response: HookResponse(decision: "deny", reason: reason)
             )
 
             await SessionStore.shared.process(

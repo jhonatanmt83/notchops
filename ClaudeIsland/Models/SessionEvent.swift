@@ -127,6 +127,15 @@ struct ToolCompletionResult: Sendable {
 // MARK: - Hook Event Extensions
 
 extension HookEvent {
+    /// Whether this event may move a finished turn back to processing.
+    ///
+    /// Only a user prompt or a tool call of the main conversation starts work.
+    /// Everything else that maps to `.processing` (the PostToolUse of a background
+    /// Bash, SubagentStop, any subagent tool) can arrive after Stop.
+    nonisolated var startsWork: Bool {
+        event == "UserPromptSubmit" || (event == "PreToolUse" && agentId == nil)
+    }
+
     /// Determine the target session phase based on this hook event
     nonisolated func determinePhase() -> SessionPhase {
         // PreCompact takes priority
@@ -140,7 +149,8 @@ extension HookEvent {
                 toolUseId: toolUseId ?? "",
                 toolName: tool,
                 toolInput: toolInput,
-                receivedAt: Date()
+                receivedAt: Date(),
+                alwaysLabel: alwaysLabel
             ))
         }
 
