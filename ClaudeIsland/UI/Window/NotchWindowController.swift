@@ -83,6 +83,15 @@ class NotchWindowController: NSWindowController {
             }
             .store(in: &cancellables)
 
+        viewModel.$letsFilesThrough
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak notchWindow, weak viewModel] letsThrough in
+                notchWindow?.ignoresMouseEvents = letsThrough || viewModel?.status != .opened
+            }
+            .store(in: &cancellables)
+
         // Start with ignoring mouse events (closed state)
         notchWindow.ignoresMouseEvents = true
 

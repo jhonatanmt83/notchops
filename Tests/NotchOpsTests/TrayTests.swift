@@ -73,6 +73,31 @@ import Testing
         #expect(model.selectedTab == "home")
     }
 
+    /// The window is much larger than the panel, and would catch the drop.
+    @Test func filesDraggedOutReachTheAppsBehind() {
+        let model = NotchViewModel(
+            deviceNotchRect: CGRect(x: 650, y: 0, width: 200, height: 32),
+            screenRect: CGRect(x: 0, y: 0, width: 1500, height: 1000),
+            windowHeight: 750, hasPhysicalNotch: true, layout: NotchLayout(defaults: defaults)
+        )
+        let inside = CGPoint(x: 750, y: 900), desktop = CGPoint(x: 100, y: 500)
+        model.notchOpen(reason: .click)
+        model.handleMouseMove(desktop, isDraggingFiles: false)
+        #expect(!model.letsFilesThrough, "clicks outside still close the panel")
+        model.handleMouseMove(inside, isDraggingFiles: true)
+        #expect(!model.letsFilesThrough)
+        model.handleMouseMove(desktop, isDraggingFiles: true)
+        #expect(model.letsFilesThrough)
+        model.handleMouseMove(inside, isDraggingFiles: true)
+        #expect(!model.letsFilesThrough)
+        model.handleMouseMove(desktop, isDraggingFiles: true)
+        model.handleMouseMove(desktop, isDraggingFiles: false)
+        #expect(!model.letsFilesThrough)
+        model.handleMouseMove(desktop, isDraggingFiles: true)
+        model.notchClose()
+        #expect(!model.letsFilesThrough)
+    }
+
     @Test func otherAppsCanOnlyCopy() {
         #expect(FileDragView().sourceOperationMask == .copy)
     }

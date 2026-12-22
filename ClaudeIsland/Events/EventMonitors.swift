@@ -52,6 +52,12 @@ class EventMonitors {
         mouseDraggedMonitor?.start()
     }
 
+    /// Mouse monitors do not see the drags that start in this app
+    func ownFileDrag(at location: CGPoint, isOver: Bool) {
+        isDraggingFiles = !isOver
+        mouseLocation.send(location)
+    }
+
     deinit {
         mouseMoveMonitor?.stop()
         mouseDownMonitor?.stop()

@@ -169,4 +169,12 @@ final class FileDragView: NSView, NSDraggingSource {
     func draggingSession(
         _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation { sourceOperationMask }
+
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        EventMonitors.shared.ownFileDrag(at: screenPoint, isOver: false)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        EventMonitors.shared.ownFileDrag(at: screenPoint, isOver: true)
+    }
 }

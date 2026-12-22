@@ -48,6 +48,9 @@ class NotchViewModel: ObservableObject {
     @Published var openReason: NotchOpenReason = .unknown
     @Published var contentType: NotchContentType
     @Published var isHovering: Bool = false
+    /// The transparent window covers much more than the panel. While a file is
+    /// dragged outside the panel, the drop belongs to the app behind.
+    @Published private(set) var letsFilesThrough = false
 
     // MARK: - Dependencies
 
@@ -167,7 +170,8 @@ class NotchViewModel: ObservableObject {
         events.mouseLocation
             .throttle(for: .milliseconds(50), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] location in
-                self?.handleMouseMove(location)
+                guard let self else { return }
+                self.handleMouseMove(location, isDraggingFiles: self.events.isDraggingFiles)
             }
             .store(in: &cancellables)
 
@@ -188,11 +192,14 @@ class NotchViewModel: ObservableObject {
     /// The chat session we're viewing (persists across close/open)
     private var currentChatSession: SessionState?
 
-    private func handleMouseMove(_ location: CGPoint) {
+    func handleMouseMove(_ location: CGPoint, isDraggingFiles: Bool) {
         let inNotch = geometry.isPointInNotch(location)
         let inOpened = status == .opened && geometry.isPointInOpenedPanel(location, size: pointerSize)
 
-        if inNotch, status != .opened, events.isDraggingFiles {
+        let isOutside = status == .opened && isDraggingFiles && !inNotch && !inOpened
+        if isOutside != letsFilesThrough { letsFilesThrough = isOutside }
+
+        if inNotch, status != .opened, isDraggingFiles {
             openForFiles()
             return
         }
@@ -316,6 +323,7 @@ class NotchViewModel: ObservableObject {
             currentChatSession = session
         }
         status = .closed
+        letsFilesThrough = false
         contentType = .tab(layout.resolve(lastTab))
     }
 
