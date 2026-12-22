@@ -177,6 +177,8 @@ actor SessionStore {
         }
         if event.event == "Stop" {
             session.pendingRequests.removeAll()
+        } else if event.event.hasPrefix("PostToolUse"), let toolUseId = event.toolUseId {
+            session.pendingRequests.removeValue(forKey: toolUseId)
         }
 
         processToolTracking(event: event, session: &session)
@@ -498,7 +500,11 @@ actor SessionStore {
                 return (id: item.id, name: tool.name, timestamp: item.timestamp)
             }
         }
-        return nil
+        // A request with a local id has no chat item
+        return session.pendingRequests.values
+            .filter { $0.toolUseId != toolId && $0.toolUseId.hasPrefix(HookSocketServer.localIdPrefix) }
+            .min { $0.receivedAt < $1.receivedAt }
+            .map { (id: $0.toolUseId, name: $0.toolName, timestamp: $0.receivedAt) }
     }
 
     private func processPermissionDenied(sessionId: String, toolUseId: String, reason: String?) async {
@@ -1189,6 +1195,12 @@ actor SessionStore {
     /// Get a specific session
     func session(for sessionId: String) -> SessionState? {
         sessions[sessionId]
+    }
+
+    /// Whether this exact request is still waiting for an answer
+    func isWaiting(sessionId: String, toolUseId: String) -> Bool {
+        guard let session = sessions[sessionId] else { return false }
+        return session.pendingRequests[toolUseId] != nil || session.activePermission?.toolUseId == toolUseId
     }
 
     /// Check if there's an active permission for a session

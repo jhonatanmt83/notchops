@@ -75,7 +75,7 @@ struct ClaudeInstancesView: View {
                         onChat: { openChat(session) },
                         onArchive: { archiveSession(session) },
                         onApprove: { approveSession(session) },
-                        onAlways: { sessionMonitor.approvePermission(sessionId: session.sessionId, always: true) },
+                        onAlways: { approveSession(session, always: true) },
                         onReject: { rejectSession(session) }
                     )
                     .id(session.stableId)
@@ -104,12 +104,16 @@ struct ClaudeInstancesView: View {
         viewModel.showChat(for: session)
     }
 
-    private func approveSession(_ session: SessionState) {
-        sessionMonitor.approvePermission(sessionId: session.sessionId)
+    private func approveSession(_ session: SessionState, always: Bool = false) {
+        guard let request = session.activePermission else { return }
+        sessionMonitor.approvePermission(
+            sessionId: session.sessionId, toolUseId: request.toolUseId, always: always
+        )
     }
 
     private func rejectSession(_ session: SessionState) {
-        sessionMonitor.denyPermission(sessionId: session.sessionId, reason: nil)
+        guard let request = session.activePermission else { return }
+        sessionMonitor.denyPermission(sessionId: session.sessionId, toolUseId: request.toolUseId, reason: nil)
     }
 
     private func archiveSession(_ session: SessionState) {

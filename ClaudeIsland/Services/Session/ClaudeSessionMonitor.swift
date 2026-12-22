@@ -91,43 +91,41 @@ class ClaudeSessionMonitor: ObservableObject {
 
     // MARK: - Permission Handling
 
+    /// Replies go to the request the user saw. Another one may have taken its place
+    /// between drawing the card and the click, and must not inherit the answer.
+    ///
     /// - Parameters:
+    ///   - toolUseId: the request shown on the card
     ///   - always: also apply the rule Claude Code suggested for this request
     ///   - answers: question text -> answer, when the request is AskUserQuestion
-    func approvePermission(sessionId: String, always: Bool = false, answers: [String: String]? = nil) {
+    func approvePermission(sessionId: String, toolUseId: String, always: Bool = false, answers: [String: String]? = nil) {
         Task {
-            guard let session = await SessionStore.shared.session(for: sessionId),
-                  let permission = session.activePermission else {
-                return
-            }
+            guard await SessionStore.shared.isWaiting(sessionId: sessionId, toolUseId: toolUseId) else { return }
 
             HookSocketServer.shared.respondToPermission(
-                toolUseId: permission.toolUseId,
+                toolUseId: toolUseId,
                 response: HookResponse(
                     decision: "allow", reason: nil, always: always ? true : nil, answers: answers
                 )
             )
 
             await SessionStore.shared.process(
-                .permissionApproved(sessionId: sessionId, toolUseId: permission.toolUseId)
+                .permissionApproved(sessionId: sessionId, toolUseId: toolUseId)
             )
         }
     }
 
-    func denyPermission(sessionId: String, reason: String?) {
+    func denyPermission(sessionId: String, toolUseId: String, reason: String?) {
         Task {
-            guard let session = await SessionStore.shared.session(for: sessionId),
-                  let permission = session.activePermission else {
-                return
-            }
+            guard await SessionStore.shared.isWaiting(sessionId: sessionId, toolUseId: toolUseId) else { return }
 
             HookSocketServer.shared.respondToPermission(
-                toolUseId: permission.toolUseId,
+                toolUseId: toolUseId,
                 response: HookResponse(decision: "deny", reason: reason)
             )
 
             await SessionStore.shared.process(
-                .permissionDenied(sessionId: sessionId, toolUseId: permission.toolUseId, reason: reason)
+                .permissionDenied(sessionId: sessionId, toolUseId: toolUseId, reason: reason)
             )
         }
     }

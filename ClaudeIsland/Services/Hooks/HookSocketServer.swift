@@ -123,6 +123,9 @@ typealias PermissionFailureHandler = @Sendable (_ sessionId: String, _ toolUseId
 /// Uses GCD DispatchSource for non-blocking I/O
 class HookSocketServer {
     static let shared = HookSocketServer()
+    /// Marks requests whose real tool id is unknown
+    nonisolated static let localIdPrefix = "notchops-"
+
     /// Own path so NotchOps never competes with Vibe Notch. NOTCHOPS_SOCKET
     /// overrides it (used by isolated test runs).
     static let socketPath = Foundation.ProcessInfo.processInfo.environment["NOTCHOPS_SOCKET"] ?? "/tmp/notchops.sock"
@@ -462,7 +465,7 @@ class HookSocketServer {
             } else {
                 // The id only links the request to its reply, so any unique one works.
                 logger.warning("Permission request missing tool_use_id for \(event.sessionId.prefix(8), privacy: .public) - using a local id")
-                toolUseId = "notchops-\(UUID().uuidString)"
+                toolUseId = Self.localIdPrefix + UUID().uuidString
             }
 
             logger.debug("Permission request - keeping socket open for \(event.sessionId.prefix(8), privacy: .public) tool:\(toolUseId.prefix(12), privacy: .public)")

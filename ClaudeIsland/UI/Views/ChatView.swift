@@ -72,7 +72,9 @@ struct ChatView: View {
                     if tool == "AskUserQuestion", let request = session.activePermission,
                        case let questions = PendingQuestion.parse(request.toolInput), !questions.isEmpty {
                         QuestionBar(questions: questions) { answers in
-                            sessionMonitor.approvePermission(sessionId: sessionId, answers: answers)
+                            sessionMonitor.approvePermission(
+                                sessionId: sessionId, toolUseId: request.toolUseId, answers: answers
+                            )
                         }
                         .id(request.toolUseId)
                         .transition(.opacity)
@@ -421,7 +423,7 @@ struct ChatView: View {
             toolInput: session.pendingToolInput,
             alwaysLabel: session.activePermission?.alwaysLabel,
             onApprove: { approvePermission() },
-            onAlways: { sessionMonitor.approvePermission(sessionId: sessionId, always: true) },
+            onAlways: { approvePermission(always: true) },
             onDeny: { denyPermission() }
         )
     }
@@ -463,12 +465,14 @@ struct ChatView: View {
         }
     }
 
-    private func approvePermission() {
-        sessionMonitor.approvePermission(sessionId: sessionId)
+    private func approvePermission(always: Bool = false) {
+        guard let request = session.activePermission else { return }
+        sessionMonitor.approvePermission(sessionId: sessionId, toolUseId: request.toolUseId, always: always)
     }
 
     private func denyPermission() {
-        sessionMonitor.denyPermission(sessionId: sessionId, reason: nil)
+        guard let request = session.activePermission else { return }
+        sessionMonitor.denyPermission(sessionId: sessionId, toolUseId: request.toolUseId, reason: nil)
     }
 
     private func sendMessage() {
