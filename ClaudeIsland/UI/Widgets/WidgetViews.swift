@@ -46,6 +46,7 @@ struct BoardView: View {
         case .timer: TimerWidget()
         case .todos: TodoWidget()
         case .tray: TrayWidget()
+        case .clipboard: ClipboardWidget()
         }
     }
 }

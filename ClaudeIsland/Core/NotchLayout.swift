@@ -9,7 +9,7 @@ import Combine
 import Foundation
 
 enum Widget: String, CaseIterable, Identifiable {
-    case aws, system, limits, timer, todos, calendar, tray
+    case aws, system, limits, timer, todos, calendar, tray, clipboard
 
     var id: String { rawValue }
 
@@ -22,6 +22,7 @@ enum Widget: String, CaseIterable, Identifiable {
         case .timer: return "Timer"
         case .todos: return "To-dos"
         case .tray: return "Tray"
+        case .clipboard: return "Clipboard"
         }
     }
 
@@ -32,7 +33,7 @@ enum Widget: String, CaseIterable, Identifiable {
         case .calendar: return 210
         case .timer: return 190
         case .todos: return 210
-        case .tray: return 260
+        case .tray, .clipboard: return 260
         }
     }
 }
@@ -112,6 +113,9 @@ final class NotchLayout: ObservableObject {
             let place = tabs.firstIndex { $0.id == "calendar" }.map { $0 + 1 } ?? tabs.endIndex
             tabs.insert(NotchTab(id: "tray", name: "Tray", symbol: "tray", widgets: [.tray]), at: place)
         }
+        if version < 4, let tray = tabs.firstIndex(where: { $0.id == "tray" }), !tabs[tray].widgets.contains(.clipboard) {
+            tabs[tray].widgets.append(.clipboard)
+        }
         if !tabs.contains(where: { $0.id == NotchTab.agentsId }) {
             tabs.append(NotchTab(id: NotchTab.agentsId, name: "Agents", symbol: "sparkles"))
         }
@@ -119,8 +123,8 @@ final class NotchLayout: ObservableObject {
             tabs.append(NotchTab(id: NotchTab.alertsId, name: "Alerts", symbol: "bell"))
         }
         self.tabs = tabs
-        if version < 3 {
-            defaults.set(3, forKey: Self.versionKey)
+        if version < 4 {
+            defaults.set(4, forKey: Self.versionKey)
             defaults.set(try? JSONEncoder().encode(tabs), forKey: Self.key)
         }
     }

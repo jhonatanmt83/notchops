@@ -24,9 +24,11 @@ No analytics and no automatic updates.
 
 The opened notch has a tab bar. Home, Agents and Alerts come first, and **Menu > Customize tabs** lets you add your own, choose their name, icon and widgets, change their order, or hide them. Agents lists the last steps of every session that is working, and always stays visible, because approvals and questions are answered there.
 
-Widgets: AWS session, CPU and RAM, Claude limits, focus timer, to-dos, calendar, and file tray.
+Widgets: AWS session, CPU and RAM, Claude limits, focus timer, to-dos, calendar, file tray, and clipboard history.
 
 Drag files onto the notch to keep them in the tray, then drag them out or send them by AirDrop. The tray only remembers where each file is: removing one from it never deletes the file, and dragging it out makes a copy.
+
+The clipboard history keeps the last 20 texts and images you copied; click one to copy it again. It starts once you allow it in **System Settings > Privacy & Security**, skips what password managers mark as private, stays in memory only, and is gone when NotchOps quits.
 
 - **Calendar** shows the accounts set up in the macOS Calendar app, after you allow access. A new build may ask for permission again, because local builds have no developer signature.
 - **Claude limits** shows the 5-hour and weekly usage that Claude Code sends to the status line command. Your status line script must save its input where NotchOps reads it:

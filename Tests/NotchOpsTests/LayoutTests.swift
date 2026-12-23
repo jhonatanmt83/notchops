@@ -208,6 +208,7 @@ import Testing
         #expect(layout.tab("home")?.widgets == [.todos])
         #expect(layout.tab("calendar") == nil)
         #expect(layout.trayTab == "tray")
+        #expect(layout.tab("tray")?.widgets == [.tray, .clipboard])
         layout.remove("tray")
         #expect(NotchLayout(defaults: defaults).trayTab == nil)
     }

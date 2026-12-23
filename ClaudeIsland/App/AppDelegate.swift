@@ -32,6 +32,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.accessory)
 
         NoticeCenter.shared.start()
+        ClipboardStore.shared.follow(.shared)
 
         windowManager = WindowManager()
         _ = windowManager?.setupNotchWindow()
